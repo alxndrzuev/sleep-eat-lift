@@ -13,11 +13,13 @@
   const PAD = 0.1;                                                    // поле области поиска, доля от размера вырезки с каждой стороны
   const BELLY_AT = 0.65;                                              // опорная точка живота: доля пути от шеи к тазу
   // уточнение края (подбираются в проверке на своих снимках)
-  const CONTRAST_MIN = 12;                                            // наименьший перепад цвета на краю: единиц RGB на px (после сглаживания)
+  const CONTRAST_MIN = 12;                                            // наименьший перепад цвета «тело ↔ фон» у края, единиц RGB (|внутри − снаружи|)
   const SEARCH = 0.018;                                               // полуширина полосы поиска вдоль нормали, доля корпуса
   const STEP = 0.004;                                                 // шаг точек контура, доля корпуса
   const DT = 0.5, SIGMA = 1.5;                                        // шаг профиля вдоль нормали и его сглаживание (гаусс), px снимка
   const MED_WIN = 3;                                                  // полуокно скользящей медианы смещений (окно 7)
+  const TAN = 3;                                                      // касательная — по точкам ±3 (на ±1 нормаль ходит по ступенькам маски)
+  const SIDE = [4, 8];                                                // перепад: средний цвет в 4–8 px внутрь и наружу от края
 
   /** Корпус |шея − таз|, px снимка; точек нет → 0. */
   const torsoOf = kp => kp && kp.neck && kp.root ? Math.hypot(kp.root[0] - kp.neck[0], kp.root[1] - kp.neck[1]) : 0;
@@ -129,8 +131,10 @@
 
   /**
    * Уточнение края по снимку: для каждой точки контура poly ([x, y], px снимка) — профиль цвета вдоль нормали наружу
+   * (касательная — по точкам ±3)
    * в полосе ±SEARCH·корпус (шаг 0.5 px, билинейно, сглаживание гауссом σ 1.5 px), край — пик |d/dt RGB| с уточнением
-   * параболой. pix = {x0, y0, w, h, data: RGBA} — прямоугольник снимка. → [{x, y, ok}]: ok true — край найден;
+   * параболой; уверенность — перепад среднего цвета в 4–8 px по обе стороны края ≥ CONTRAST_MIN.
+   * pix = {x0, y0, w, h, data: RGBA} — прямоугольник снимка. → [{x, y, ok}]: ok true — край найден;
    * false — слабый перепад или пик у края полосы (точка как была) либо выброс против соседей (точка — по медиане соседей);
    * null — полоса не помещается в pix (точка как была).
    */
@@ -142,16 +146,16 @@
     let ks = 0;
     for (let i = -M; i <= M; i++) ks += ker[i + M] = Math.exp(-i * i / (2 * sg * sg));
     for (let i = 0; i < ker.length; i++) ker[i] /= ks;
-    const E = M + 1, NS = 2 * (K + E) + 1, ext = (K + E) * DT;       // запас отсчётов на сглаживание и производную
+    const E = Math.max(M + 1, Math.ceil(SIDE[1] / DT)), NS = 2 * (K + E) + 1, ext = (K + E) * DT;  // запас: сглаживание, производная, перепад
     const raw = new Float64Array(3 * NS), sm = new Float64Array(3 * NS), g = new Float64Array(2 * K + 1);
     const T = new Float64Array(n), NX = new Float64Array(n), NY = new Float64Array(n), st = new Int8Array(n);  // st: 0 вне, 1 край, 2 неуверенно
     let area = 0;                                                     // знак площади → куда «наружу»
     for (let i = 0; i < n; i++) { const a = poly[i], b = poly[(i + 1) % n]; area += a[0] * b[1] - b[0] * a[1]; }
-    const sgn = area >= 0 ? 1 : -1;
+    const sgn = area >= 0 ? 1 : -1, tn = Math.min(TAN, (n - 1) >> 1);
     const {x0, y0, w, h, data} = pix;
     const fits = (x, y) => x >= x0 + 0.5 && x <= x0 + w - 0.5 && y >= y0 + 0.5 && y <= y0 + h - 0.5;  // центры пикселей
     for (let i = 0; i < n; i++) {
-      const p = poly[i], a = poly[(i + n - 1) % n], b = poly[(i + 1) % n];
+      const p = poly[i], a = poly[(i + n - tn) % n], b = poly[(i + tn) % n];
       const tx = b[0] - a[0], ty = b[1] - a[1], tl = Math.hypot(tx, ty);
       if (!tl) continue;
       const nx = sgn * ty / tl, ny = -sgn * tx / tl;
@@ -181,7 +185,14 @@
         const den = g[kb - 1] - 2 * g[kb] + g[kb + 1];
         if (den < 0) t += Math.max(-0.5, Math.min(0.5, 0.5 * (g[kb - 1] - g[kb + 1]) / den)) * DT;
       }
-      st[i] = g[kb] >= CONTRAST_MIN && Math.abs(t) < R - 2 ? 1 : 2;
+      // перепад: средний цвет (до сглаживания) в 4–8 px внутрь и наружу от найденного края
+      let dr = 0, dg = 0, db = 0, cnt = 0;
+      const lo = Math.ceil(SIDE[0] / DT), hi = Math.floor(SIDE[1] / DT), s0 = Math.round(t / DT) + K + E;
+      for (let j = lo; j <= hi; j++) {
+        const sa = Math.min(NS - 1, s0 + j) * 3, sb = Math.max(0, s0 - j) * 3;
+        dr += raw[sa] - raw[sb]; dg += raw[sa + 1] - raw[sb + 1]; db += raw[sa + 2] - raw[sb + 2]; cnt++;
+      }
+      st[i] = Math.hypot(dr, dg, db) / cnt >= CONTRAST_MIN && Math.abs(t) < R - 2 ? 1 : 2;
       T[i] = t;
       if (st[i] === 1) { out[i].x = p[0] + t * nx; out[i].y = p[1] + t * ny; out[i].ok = true; } else out[i].ok = false;
     }

@@ -154,7 +154,7 @@ function scene(o) {
   return {pix, mask: {w: mw, h: mh, data: md}};
 }
 const KP = {neck: [240, 0], root: [240, 1000]};                              // корпус 1000 px → полоса ±18 px, шаг 4 px
-const BASE = {W: 480, H: 600, cx: 240, cy: 300, a: 130, b: 210, sig: 2, grow: 8};
+const BASE = {W: 480, H: 600, cx: 240, cy: 300, a: 130, b: 210, sig: 3, grow: 8};
 /** Сцена o → {poly — контур маски, out — уточнённые точки} для области снимка r (по умолчанию весь снимок). */
 function refine(o, r) {
   const ctx = load('photos_core.js', 'photos_zones.js');
@@ -171,22 +171,36 @@ test('refineContour: blurred edge, mask off by 8 px → refined edge within 0.5 
   const mask = poly.map(([x, y]) => truth({}, {x, y}));
   assert.ok(Math.max(...mask) > 5, 'маска действительно мимо края');
   const ok = out.filter(p => p.ok === true);
-  assert.ok(ok.length >= 0.9 * out.length, `уверенных ${ok.length} из ${out.length}`);
+  assert.ok(ok.length >= 0.97 * out.length, `уверенных ${ok.length} из ${out.length}`);
   const err = ok.map(p => truth({}, p));
   assert.ok(Math.max(...err) <= 0.5, `ошибка до ${Math.max(...err).toFixed(2)} px`);
+});
+
+test('refineContour: normals on a staircase mask follow the true edge (tangent over ±3 points)', () => {
+  const {poly, out} = refine({});
+  const o = BASE, ang = [];
+  out.forEach((p, i) => {                                                    // сдвиг уточнённой точки идёт вдоль нормали
+    const dx = p.x - poly[i][0], dy = p.y - poly[i][1], d = Math.hypot(dx, dy);
+    if (p.ok !== true || d < 2) return;
+    const u = (p.x - o.cx) / o.a / o.a, v = (p.y - o.cy) / o.b / o.b;      // нормаль эллипса
+    ang.push(Math.acos(Math.min(1, Math.abs(dx * u + dy * v) / d / Math.hypot(u, v))) * 180 / Math.PI);
+  });
+  ang.sort((a, b) => a - b);
+  assert.ok(ang.length > 100);
+  assert.ok(ang[ang.length >> 1] <= 5 && ang[ang.length - 1] <= 15, `угол: медиана ${ang[ang.length >> 1].toFixed(1)}°, наибольший ${ang[ang.length - 1].toFixed(1)}°`);
 });
 
 test('refineContour: shadow strip 15 px outside the body → edge stays on the body', () => {
   const o = {shadow: {c: [200, 198, 192], d0: 15, d1: 25}};
   const {out} = refine(o);
   const ok = out.filter(p => p.ok === true);
-  assert.ok(ok.length >= 0.9 * out.length, `уверенных ${ok.length} из ${out.length}`);
+  assert.ok(ok.length >= 0.97 * out.length, `уверенных ${ok.length} из ${out.length}`);
   assert.ok(ok.every(p => truth(o, p) <= 0.5), 'край ушёл на тень');
 });
 
 test('refineContour: body colour ≈ background (contrast < CONTRAST_MIN) → ok false', () => {
-  // перепад цвета 4.7 и 60.6 → пик ≈ Δ / (√(2²+1.5²)·√(2π)) ≈ 0.75 и 9.7 RGB/px < 12; тело в других тестах — 85.6 → 13.7
-  for (const body of [[228, 224, 218], [178, 184, 210]]) {
+  // перепад «тело ↔ фон» 4.7 и 9 единиц RGB < 12 (в 4–8 px от размытого σ 3 края видно ~0.9 перепада); в других тестах — 85.6
+  for (const body of [[228, 224, 218], [219, 216, 212]]) {
     const {poly, out} = refine({body});
     assert.ok(out.every(p => p.ok === false), `${body}: есть уверенные`);
     out.forEach((p, i) => { assert.strictEqual(p.x, poly[i][0]); assert.strictEqual(p.y, poly[i][1]); });  // неуверенная — как была
@@ -208,7 +222,7 @@ test('refineContour: one spike (door frame at 10 px) → outlier marked, replace
 test('refineContour: points outside pix untouched, ok null', () => {
   const r = [240, 60, 240, 480];                                             // правая половина снимка, со сдвигом начала
   const {poly, out} = refine({}, r);
-  const R = 18 + 5;                                                          // полоса поиска + запас на сглаживание
+  const R = 18 + 8;                                                          // полоса поиска + запас на перепад (8 px)
   let inside = 0;
   out.forEach((p, i) => {
     const [x, y] = poly[i];
