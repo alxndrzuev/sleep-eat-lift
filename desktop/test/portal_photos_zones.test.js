@@ -64,10 +64,27 @@ test('roi: clipped by the photo, null without frame', () => {
   const roi = (id, k, w, h) => js(`PhotosZones.roi(${JSON.stringify(id)}, ${JSON.stringify(k)}, ${w}, ${h})`);
   const k = 1000 / 1260, hw = 750 * k * 1.1;                                // корпус 1000 px → масштаб 1000/1260, поле 10 %
   const r = roi('belly', kp, 1400, 2000);                                   // центр (500, 1450), ось вертикальна
-  assert.strictEqual(r.x, 0); near(r.x + r.w, 500 + hw, 1);                // слева обрезано кадром near(r.y, 1450 - 850 * k * 1.1, 1);
+  assert.strictEqual(r.x, 0); near(r.x + r.w, 500 + hw, 1);                // слева обрезано кадром
+  near(r.y, 1450 - 850 * k * 1.1, 1);
   assert.strictEqual(r.y + r.h, 2000);                                      // снизу обрезано краем кадра
   assert.strictEqual(roi('arm_r', kp, 1000, 2000), null);                   // локтя нет
   assert.strictEqual(roi('belly', {neck: null, root: null}, 1000, 2000), null);
   const c = roi('shoulders', kp, 700, 900);
   assert.ok(c.x >= 0 && c.y >= 0 && c.x + c.w <= 700 && c.y + c.h <= 900);
+});
+
+test('roi: tilted frame — the area holds all four zone corners mapped into the photo (template x axis → shoulder line)', () => {
+  const th = 10 * Math.PI / 180, sl = [2000, 3000], sr = [2000 + 400 * Math.cos(th), 3000 + 400 * Math.sin(th)];
+  const kp = {neck: [2200, 2900], root: [2200, 3900], j: {sl, sr}};                 // корпус 1000 px, снимок большой — без обрезки
+  const r = js(`PhotosZones.roi("shoulders", ${JSON.stringify(kp)}, 6000, 6000)`);
+  const k = 1000 / 1260, c = [(sl[0] + sr[0]) / 2, (sl[1] + sr[1]) / 2], z = {w: 2000, h: 1300, at: [1000, 480]};
+  const xs = [], ys = [];
+  for (const [dx, dy] of [[-z.at[0], -z.at[1]], [z.w - z.at[0], -z.at[1]], [z.w - z.at[0], z.h - z.at[1]], [-z.at[0], z.h - z.at[1]]]) {
+    const ex = dx * k * 1.1, ey = dy * k * 1.1;                                                // ось x шаблона идёт вдоль линии плеч: поворот на +th
+    const x = c[0] + Math.cos(th) * ex - Math.sin(th) * ey, y = c[1] + Math.sin(th) * ex + Math.cos(th) * ey;
+    xs.push(x); ys.push(y);
+    assert.ok(x >= r.x - 1e-6 && x <= r.x + r.w + 1e-6 && y >= r.y - 1e-6 && y <= r.y + r.h + 1e-6, `угол ${x},${y} вне области`);
+  }
+  near(r.x, Math.min(...xs), 1); near(r.y, Math.min(...ys), 1);                       // область — ровно охват углов (с полем 10 %)
+  near(r.x + r.w, Math.max(...xs), 1); near(r.y + r.h, Math.max(...ys), 1);
 });
