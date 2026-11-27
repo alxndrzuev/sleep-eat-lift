@@ -1,4 +1,5 @@
-// Страница «Фото»: зоны сравнения (плечи, руки, живот сбоку) — какие вырезки у позы, рамка зоны по суставам и область поиска края.
+// Страница «Фото»: зоны сравнения (плечи, руки, живот сбоку) — какие вырезки у позы, рамка зоны по суставам, область поиска края,
+// контур маски MediaPipe и уточнение края по самому снимку в полном разрешении.
 // Чистая логика без DOM; подключается обычным <script> после photos_core.js (берёт оттуда FRAME). Тесты — desktop/test/portal_photos_zones.test.js.
 // В зонах — только поворот и сдвиг, масштаб — общий (из PhotosCore.alignAll). Замеры — в px оригинала.
 (function (root) {
@@ -11,6 +12,18 @@
   const TORSO_T = 1260;                                               // корпус (шея–таз) в шаблоне, px
   const PAD = 0.1;                                                    // поле области поиска, доля от размера вырезки с каждой стороны
   const BELLY_AT = 0.65;                                              // опорная точка живота: доля пути от шеи к тазу
+  // уточнение края (подбираются в проверке на своих снимках)
+  const CONTRAST_MIN = 12;                                            // наименьший перепад цвета на краю: единиц RGB на px (после сглаживания)
+  const SEARCH = 0.018;                                               // полуширина полосы поиска вдоль нормали, доля корпуса
+  const STEP = 0.004;                                                 // шаг точек контура, доля корпуса
+  const DT = 0.5, SIGMA = 1.5;                                        // шаг профиля вдоль нормали и его сглаживание (гаусс), px снимка
+  const MED_WIN = 3;                                                  // полуокно скользящей медианы смещений (окно 7)
+
+  /** Корпус |шея − таз|, px снимка; точек нет → 0. */
+  const torsoOf = kp => kp && kp.neck && kp.root ? Math.hypot(kp.root[0] - kp.neck[0], kp.root[1] - kp.neck[1]) : 0;
+
+  /** Шаг точек контура, px снимка: 0.4 % корпуса. */
+  const stepOf = kp => STEP * torsoOf(kp);
 
   /** Тип зоны по id вырезки: shoulders | arm (arm_r, arm_l) | belly. */
   const kind = id => id.startsWith("arm") ? "arm" : id;
@@ -52,7 +65,7 @@
   function roi(id, kp, w, h) {
     const f = frame(id, kp), z = ZONES[kind(id)];
     if (!f || !kp.neck || !kp.root) return null;
-    const k = Math.hypot(kp.root[0] - kp.neck[0], kp.root[1] - kp.neck[1]) / TORSO_T;
+    const k = torsoOf(kp) / TORSO_T;
     if (!(k > 0)) return null;
     // углы вырезки (от опорной точки) → в снимок: снимок поворачивают на angle, значит вырезку — обратно
     const co = Math.cos(-f.angle), si = Math.sin(-f.angle), xs = [], ys = [];
@@ -66,5 +79,131 @@
     return {x: x0, y: y0, w: x1 - x0, h: y1 - y0};
   }
 
-  root.PhotosZones = {ZONES_VERSION, ZONES, zonesFor, kind, frame, roi};
+  /**
+   * Внешний контур самой большой связной области маски (порог 0.5, связность 8): обход Мура по клеткам, центры клеток —
+   * в px снимка W×H, затем равномерно по длине дуги с шагом ≈ step. Замкнутый, последняя точка ≠ первой; пустая маска → [].
+   */
+  function maskContour(mask, W, H, step) {
+    const w = mask.w, h = mask.h, d = mask.data, n = w * h, lab = new Int32Array(n), queue = new Int32Array(n);
+    let best = 0, bestN = 0, start = -1, cur = 0;
+    for (let s = 0; s < n; s++) {                                     // разметка областей; первая клетка области — верхняя левая
+      if (lab[s] || !(d[s] > 0.5)) continue;
+      let qh = 0, qt = 0;
+      lab[s] = ++cur; queue[qt++] = s;
+      while (qh < qt) {
+        const p = queue[qh++], x = p % w, y = (p - x) / w;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const X = x + dx, Y = y + dy, q = Y * w + X;
+          if (X >= 0 && Y >= 0 && X < w && Y < h && !lab[q] && d[q] > 0.5) { lab[q] = cur; queue[qt++] = q; }
+        }
+      }
+      if (qt > bestN) { bestN = qt; best = cur; start = s; }
+    }
+    if (!best) return [];
+    // обход Мура: соседи по часовой (ось y вниз) с востока; b — направление на последнюю пустую клетку
+    const DX = [1, 1, 0, -1, -1, -1, 0, 1], DY = [0, 1, 1, 1, 0, -1, -1, -1], DIR = [5, 6, 7, 4, -1, 0, 3, 2, 1];
+    const on = (x, y) => x >= 0 && y >= 0 && x < w && y < h && lab[y * w + x] === best;
+    const next = (x, y, b) => { for (let k = 1; k <= 8; k++) { const e = (b + k) & 7; if (on(x + DX[e], y + DY[e])) return e; } return -1; };
+    const sx = start % w, sy = (start - sx) / w, cells = [[sx, sy]], e0 = next(sx, sy, 4);   // слева от первой клетки — пусто
+    for (let x = sx, y = sy, e = e0, guard = 4 * n; e >= 0 && guard > 0; guard--) {
+      const bx = x + DX[(e + 7) & 7], by = y + DY[(e + 7) & 7];      // пустая клетка, проверенная перед найденной
+      x += DX[e]; y += DY[e];
+      e = next(x, y, DIR[(by - y + 1) * 3 + (bx - x + 1)]);
+      if (x === sx && y === sy && e === e0) break;                    // вернулись в начало тем же ходом — контур замкнулся
+      cells.push([x, y]);
+    }
+    const P = cells.map(([i, j]) => [(i + 0.5) * W / w, (j + 0.5) * H / h]), m = P.length;
+    if (m < 2 || !(step > 0)) return P;
+    // равномерно по длине дуги замкнутой ломаной
+    const cum = new Float64Array(m + 1);
+    for (let i = 0; i < m; i++) { const a = P[i], c = P[(i + 1) % m]; cum[i + 1] = cum[i] + Math.hypot(c[0] - a[0], c[1] - a[1]); }
+    const N = Math.max(3, Math.round(cum[m] / step)), ds = cum[m] / N, out = [];
+    for (let k = 0, i = 0; k < N; k++) {
+      const s = k * ds;
+      while (cum[i + 1] < s) i++;
+      const a = P[i], c = P[(i + 1) % m], len = cum[i + 1] - cum[i], f = len > 0 ? (s - cum[i]) / len : 0;
+      out.push([a[0] + f * (c[0] - a[0]), a[1] + f * (c[1] - a[1])]);
+    }
+    return out;
+  }
+
+  /**
+   * Уточнение края по снимку: для каждой точки контура poly ([x, y], px снимка) — профиль цвета вдоль нормали наружу
+   * в полосе ±SEARCH·корпус (шаг 0.5 px, билинейно, сглаживание гауссом σ 1.5 px), край — пик |d/dt RGB| с уточнением
+   * параболой. pix = {x0, y0, w, h, data: RGBA} — прямоугольник снимка. → [{x, y, ok}]: ok true — край найден;
+   * false — слабый перепад или пик у края полосы (точка как была) либо выброс против соседей (точка — по медиане соседей);
+   * null — полоса не помещается в pix (точка как была).
+   */
+  function refineContour(pix, poly, kp) {
+    const n = poly.length, out = poly.map(p => ({x: p[0], y: p[1], ok: null}));
+    const K = Math.round(SEARCH * torsoOf(kp) / DT), R = K * DT;      // полоса t ∈ [−R, R], отсчёты k = 0…2K
+    if (n < 3 || K < 3 || !(pix.w >= 2 && pix.h >= 2)) return out;
+    const sg = SIGMA / DT, M = Math.ceil(3 * sg), ker = new Float64Array(2 * M + 1);
+    let ks = 0;
+    for (let i = -M; i <= M; i++) ks += ker[i + M] = Math.exp(-i * i / (2 * sg * sg));
+    for (let i = 0; i < ker.length; i++) ker[i] /= ks;
+    const E = M + 1, NS = 2 * (K + E) + 1, ext = (K + E) * DT;       // запас отсчётов на сглаживание и производную
+    const raw = new Float64Array(3 * NS), sm = new Float64Array(3 * NS), g = new Float64Array(2 * K + 1);
+    const T = new Float64Array(n), NX = new Float64Array(n), NY = new Float64Array(n), st = new Int8Array(n);  // st: 0 вне, 1 край, 2 неуверенно
+    let area = 0;                                                     // знак площади → куда «наружу»
+    for (let i = 0; i < n; i++) { const a = poly[i], b = poly[(i + 1) % n]; area += a[0] * b[1] - b[0] * a[1]; }
+    const sgn = area >= 0 ? 1 : -1;
+    const {x0, y0, w, h, data} = pix;
+    const fits = (x, y) => x >= x0 + 0.5 && x <= x0 + w - 0.5 && y >= y0 + 0.5 && y <= y0 + h - 0.5;  // центры пикселей
+    for (let i = 0; i < n; i++) {
+      const p = poly[i], a = poly[(i + n - 1) % n], b = poly[(i + 1) % n];
+      const tx = b[0] - a[0], ty = b[1] - a[1], tl = Math.hypot(tx, ty);
+      if (!tl) continue;
+      const nx = sgn * ty / tl, ny = -sgn * tx / tl;
+      if (!fits(p[0] - ext * nx, p[1] - ext * ny) || !fits(p[0] + ext * nx, p[1] + ext * ny)) continue;
+      NX[i] = nx; NY[i] = ny;
+      for (let s = 0; s < NS; s++) {                                  // цвет вдоль нормали, билинейно
+        const t = (s - K - E) * DT, u = p[0] + t * nx - x0 - 0.5, v = p[1] + t * ny - y0 - 0.5;
+        const ix = Math.min(Math.floor(u), w - 2), iy = Math.min(Math.floor(v), h - 2), fx = u - ix, fy = v - iy;
+        const q = (iy * w + ix) * 4, q2 = q + w * 4;
+        for (let c = 0; c < 3; c++)
+          raw[s * 3 + c] = (data[q + c] * (1 - fx) + data[q + 4 + c] * fx) * (1 - fy) + (data[q2 + c] * (1 - fx) + data[q2 + 4 + c] * fx) * fy;
+      }
+      for (let s = M; s < NS - M; s++) for (let c = 0; c < 3; c++) {   // сглаживание вдоль t
+        let acc = 0;
+        for (let j = -M; j <= M; j++) acc += ker[j + M] * raw[(s + j) * 3 + c];
+        sm[s * 3 + c] = acc;
+      }
+      let kb = 0;
+      for (let k = 0; k <= 2 * K; k++) {                              // g(t) = |d/dt RGB|
+        const s = k + E;
+        const dr = sm[(s + 1) * 3] - sm[(s - 1) * 3], dg = sm[(s + 1) * 3 + 1] - sm[(s - 1) * 3 + 1], db = sm[(s + 1) * 3 + 2] - sm[(s - 1) * 3 + 2];
+        g[k] = Math.hypot(dr, dg, db) / (2 * DT);
+        if (g[k] > g[kb]) kb = k;
+      }
+      let t = kb * DT - R;
+      if (kb > 0 && kb < 2 * K) {                                     // вершина параболы по трём отсчётам
+        const den = g[kb - 1] - 2 * g[kb] + g[kb + 1];
+        if (den < 0) t += Math.max(-0.5, Math.min(0.5, 0.5 * (g[kb - 1] - g[kb + 1]) / den)) * DT;
+      }
+      st[i] = g[kb] >= CONTRAST_MIN && Math.abs(t) < R - 2 ? 1 : 2;
+      T[i] = t;
+      if (st[i] === 1) { out[i].x = p[0] + t * nx; out[i].y = p[1] + t * ny; out[i].ok = true; } else out[i].ok = false;
+    }
+    // выбросы: смещение против скользящей медианы уверенных соседей > 3·MAD + 2 px → неуверенно, на медиану
+    const hw = Math.min(MED_WIN, (n - 1) >> 1), win = new Float64Array(2 * hw + 1), med = new Float64Array(n), dev = [];
+    for (let i = 0; i < n; i++) {
+      if (st[i] !== 1) continue;
+      let c = 0;
+      for (let j = -hw; j <= hw; j++) { const q = (i + j + n) % n; if (st[q] === 1) win[c++] = T[q]; }
+      for (let a = 1; a < c; a++) for (let b = a; b > 0 && win[b - 1] > win[b]; b--) { const x = win[b]; win[b] = win[b - 1]; win[b - 1] = x; }
+      med[i] = c & 1 ? win[c >> 1] : (win[c / 2 - 1] + win[c / 2]) / 2;
+      dev.push(Math.abs(T[i] - med[i]));
+    }
+    if (!dev.length) return out;
+    dev.sort((a, b) => a - b);
+    const lim = 3 * dev[dev.length >> 1] + 2;
+    for (let i = 0; i < n; i++) {
+      if (st[i] !== 1 || Math.abs(T[i] - med[i]) <= lim) continue;
+      out[i].x = poly[i][0] + med[i] * NX[i]; out[i].y = poly[i][1] + med[i] * NY[i]; out[i].ok = false;
+    }
+    return out;
+  }
+
+  root.PhotosZones = {ZONES_VERSION, ZONES, CONTRAST_MIN, SEARCH, STEP, zonesFor, kind, frame, roi, stepOf, maskContour, refineContour};
 })(globalThis);

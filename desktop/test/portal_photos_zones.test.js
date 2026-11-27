@@ -88,3 +88,132 @@ test('roi: tilted frame — the area holds all four zone corners mapped into the
   near(r.x, Math.min(...xs), 1); near(r.y, Math.min(...ys), 1);                       // область — ровно охват углов (с полем 10 %)
   near(r.x + r.w, Math.max(...xs), 1); near(r.y + r.h, Math.max(...ys), 1);
 });
+
+// --- контур маски ---
+const contour = (mask, W, H, step) => js(`PhotosZones.maskContour(${JSON.stringify(mask)}, ${W}, ${H}, ${step})`);
+const gridMask = (w, h, on) => { const data = []; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data.push(on(x, y) ? 0.9 : 0.1); return {w, h, data}; };
+
+test('stepOf: 0.4 % of the torso; constants exported', () => {
+  near(js('PhotosZones.stepOf({neck: [100, 200], root: [100, 1200]})'), 4, 1e-9);
+  assert.deepStrictEqual(js('[PhotosZones.CONTRAST_MIN, PhotosZones.SEARCH, PhotosZones.STEP]'), [12, 0.018, 0.004]);
+});
+
+test('maskContour: rectangle mask → closed contour along its border, step respected', () => {
+  const W = 360, H = 480, step = 5;                                          // клетка маски 6×6 px снимка
+  const c = contour(gridMask(60, 80, (x, y) => x >= 10 && x <= 39 && y >= 15 && y <= 64), W, H, step);
+  const [l, r, t, b] = [10.5 * 6, 39.5 * 6, 15.5 * 6, 64.5 * 6];            // центры крайних клеток
+  const per = 2 * (r - l + b - t);
+  assert.ok(Math.abs(c.length - per / step) <= 1, `${c.length} точек на периметр ${per}`);
+  for (const [x, y] of c) {
+    assert.ok(x >= l - 1e-6 && x <= r + 1e-6 && y >= t - 1e-6 && y <= b + 1e-6, `${x},${y} вне прямоугольника`);
+    assert.ok(Math.min(Math.abs(x - l), Math.abs(x - r), Math.abs(y - t), Math.abs(y - b)) < 1e-6, `${x},${y} не на границе`);
+  }
+  assert.notDeepStrictEqual(c[0], c[c.length - 1]);                         // замкнутый: последняя ≠ первой
+  const d = c.map((p, i) => { const q = c[(i + 1) % c.length]; return Math.hypot(q[0] - p[0], q[1] - p[1]); });
+  assert.ok(d.every(v => v <= step + 1 && v >= step / Math.SQRT2 - 1e-6), 'шаг по хорде');
+  assert.ok(d.filter(v => Math.abs(v - step) > 1).length <= 4, 'шаг ±1 везде, кроме углов');
+});
+
+test('maskContour: two blobs → only the larger one; empty mask → []', () => {
+  const m = gridMask(50, 40, (x, y) => (x >= 5 && x <= 25 && y >= 5 && y <= 30) || (x >= 35 && x <= 44 && y >= 10 && y <= 15));
+  const c = contour(m, 500, 400, 8);                                         // клетка 10×10 px
+  assert.ok(c.length > 20);
+  assert.ok(c.every(([x, y]) => x >= 55 - 1e-6 && x <= 255 + 1e-6 && y >= 55 - 1e-6 && y <= 305 + 1e-6));
+  assert.deepStrictEqual(contour(gridMask(10, 10, () => false), 100, 100, 4), []);
+});
+
+// --- уточнение края по снимку: синтетические картинки строятся в контексте страницы (пиксели не гоняем через JSON) ---
+/** Расстояние до края эллипса-«тела» (первого порядка), > 0 снаружи. */
+function edist(o, x, y) {
+  const u = (x - o.cx) / o.a, v = (y - o.cy) / o.b, r = Math.hypot(u, v) || 1e-9;
+  return (r - 1) / Math.hypot(u / o.a / r, v / o.b / r);
+}
+/** Сцена: фон (225,222,215), тело — эллипс, край размыт гауссом sig; тень — полоса d0…d1 снаружи; bar — прямоугольник. */
+function scene(o) {
+  const erf = x => { const s = Math.sign(x), t = 1 / (1 + 0.3275911 * Math.abs(x));
+    return s * (1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x)); };
+  const P = z => 0.5 * (1 + erf(z / Math.SQRT2)), BG = [225, 222, 215], body = o.body || [205, 170, 150], sig = o.sig;
+  const color = (x, y) => {
+    const d = edist(o, x, y), c = BG.slice(), add = (col, al) => { for (let k = 0; k < 3; k++) c[k] += al * (col[k] - BG[k]); };
+    add(body, P(-d / sig));
+    if (o.shadow) add(o.shadow.c, P((d - o.shadow.d0) / sig) - P((d - o.shadow.d1) / sig));
+    if (o.bar) { const r = o.bar; add(r.c, (P((x - r.x0) / sig) - P((x - r.x1) / sig)) * (P((y - r.y0) / sig) - P((y - r.y1) / sig))); }
+    return c;
+  };
+  const pix = (x0, y0, w, h) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const c = color(x0 + i + 0.5, y0 + j + 0.5), q = (j * w + i) * 4;
+      data[q] = c[0]; data[q + 1] = c[1]; data[q + 2] = c[2]; data[q + 3] = 255;
+    }
+    return {x0, y0, w, h, data};
+  };
+  // маска — та же фигура грубо в 1/6 разрешения, край сдвинут наружу на grow px
+  const mw = Math.round(o.W / 6), mh = Math.round(o.H / 6), md = new Float32Array(mw * mh);
+  for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) md[j * mw + i] = edist(o, (i + 0.5) * o.W / mw, (j + 0.5) * o.H / mh) <= o.grow ? 1 : 0;
+  return {pix, mask: {w: mw, h: mh, data: md}};
+}
+const KP = {neck: [240, 0], root: [240, 1000]};                              // корпус 1000 px → полоса ±18 px, шаг 4 px
+const BASE = {W: 480, H: 600, cx: 240, cy: 300, a: 130, b: 210, sig: 2, grow: 8};
+/** Сцена o → {poly — контур маски, out — уточнённые точки} для области снимка r (по умолчанию весь снимок). */
+function refine(o, r) {
+  const ctx = load('photos_core.js', 'photos_zones.js');
+  ctx(`(globalThis.edist = ${edist}, globalThis.scene = ${scene}, 0)`);
+  const s = JSON.stringify(Object.assign({}, BASE, o)), q = r || [0, 0, BASE.W, BASE.H];
+  return ctx(`(() => { const s = scene(${s}); const poly = PhotosZones.maskContour(s.mask, ${BASE.W}, ${BASE.H}, PhotosZones.stepOf(${JSON.stringify(KP)}));
+    return {poly, out: PhotosZones.refineContour(s.pix(${q.join(',')}), poly, ${JSON.stringify(KP)})}; })()`);
+}
+const truth = (o, p) => Math.abs(edist(Object.assign({}, BASE, o), p.x, p.y));
+
+test('refineContour: blurred edge, mask off by 8 px → refined edge within 0.5 px of the true one', () => {
+  const {poly, out} = refine({});
+  assert.strictEqual(out.length, poly.length);
+  const mask = poly.map(([x, y]) => truth({}, {x, y}));
+  assert.ok(Math.max(...mask) > 5, 'маска действительно мимо края');
+  const ok = out.filter(p => p.ok === true);
+  assert.ok(ok.length >= 0.9 * out.length, `уверенных ${ok.length} из ${out.length}`);
+  const err = ok.map(p => truth({}, p));
+  assert.ok(Math.max(...err) <= 0.5, `ошибка до ${Math.max(...err).toFixed(2)} px`);
+});
+
+test('refineContour: shadow strip 15 px outside the body → edge stays on the body', () => {
+  const o = {shadow: {c: [200, 198, 192], d0: 15, d1: 25}};
+  const {out} = refine(o);
+  const ok = out.filter(p => p.ok === true);
+  assert.ok(ok.length >= 0.9 * out.length, `уверенных ${ok.length} из ${out.length}`);
+  assert.ok(ok.every(p => truth(o, p) <= 0.5), 'край ушёл на тень');
+});
+
+test('refineContour: body colour ≈ background (contrast < CONTRAST_MIN) → ok false', () => {
+  // перепад цвета 4.7 и 60.6 → пик ≈ Δ / (√(2²+1.5²)·√(2π)) ≈ 0.75 и 9.7 RGB/px < 12; тело в других тестах — 85.6 → 13.7
+  for (const body of [[228, 224, 218], [178, 184, 210]]) {
+    const {poly, out} = refine({body});
+    assert.ok(out.every(p => p.ok === false), `${body}: есть уверенные`);
+    out.forEach((p, i) => { assert.strictEqual(p.x, poly[i][0]); assert.strictEqual(p.y, poly[i][1]); });  // неуверенная — как была
+  }
+});
+
+test('refineContour: one spike (door frame at 10 px) → outlier marked, replaced by neighbours', () => {
+  const o = {bar: {c: [90, 70, 50], x0: 378, x1: 382, y0: 297, y1: 303}};   // правый край тела x = 370 на y = 300
+  const {poly, out} = refine(o);
+  const hit = (p, i) => Math.abs(poly[i][1] - 300) < 4 && poly[i][0] > 300;  // профили, задевающие косяк
+  assert.ok(out.filter(hit).length >= 1);
+  out.forEach((p, i) => {
+    const moved = p.ok === false && (p.x !== poly[i][0] || p.y !== poly[i][1]);   // выброс заменён медианой соседей
+    assert.strictEqual(moved, hit(p, i), `точка ${i} (${poly[i]}): выброс ${moved}`);
+    if (moved) assert.ok(truth(o, p) <= 1, `замена ${p.x},${p.y} не по соседям`);
+  });
+});
+
+test('refineContour: points outside pix untouched, ok null', () => {
+  const r = [240, 60, 240, 480];                                             // правая половина снимка, со сдвигом начала
+  const {poly, out} = refine({}, r);
+  const R = 18 + 5;                                                          // полоса поиска + запас на сглаживание
+  let inside = 0;
+  out.forEach((p, i) => {
+    const [x, y] = poly[i];
+    if (x < r[0] || y < r[1] || y > r[1] + r[3]) { assert.strictEqual(p.ok, null); assert.strictEqual(p.x, x); assert.strictEqual(p.y, y); }
+    if (x > r[0] + R && y > r[1] + R && y < r[1] + r[3] - R) { assert.notStrictEqual(p.ok, null); if (p.ok) { inside++; assert.ok(truth({}, p) <= 0.5); } }
+  });
+  assert.ok(inside > 100, `уточнено ${inside}`);                             // сдвиг начала pix учтён: края точные
+});
