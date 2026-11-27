@@ -131,11 +131,11 @@
 
   /**
    * Уточнение края по снимку: для каждой точки контура poly ([x, y], px снимка) — профиль цвета вдоль нормали наружу
-   * (касательная — по точкам ±3)
-   * в полосе ±SEARCH·корпус (шаг 0.5 px, билинейно, сглаживание гауссом σ 1.5 px), край — пик |d/dt RGB| с уточнением
-   * параболой; уверенность — перепад среднего цвета в 4–8 px по обе стороны края ≥ CONTRAST_MIN.
+   * (нормаль — к касательной по точкам ±3) в полосе ±SEARCH·корпус (шаг 0.5 px, билинейно, сглаживание гауссом σ 1.5 px);
+   * край — пик |d/dt RGB| с уточнением параболой; уверенность — перепад среднего цвета в 4–8 px по обе стороны края ≥ CONTRAST_MIN.
    * pix = {x0, y0, w, h, data: RGBA} — прямоугольник снимка. → [{x, y, ok}]: ok true — край найден;
-   * false — слабый перепад или пик у края полосы (точка как была) либо выброс против соседей (точка — по медиане соседей);
+   * false — слабый перепад или пик у края полосы (точка как была) либо выброс против соседей (точка — по медиане соседей
+   * от сглаженного контура, без ступенек маски);
    * null — полоса не помещается в pix (точка как была).
    */
   function refineContour(pix, poly, kp) {
@@ -163,7 +163,7 @@
       NX[i] = nx; NY[i] = ny;
       for (let s = 0; s < NS; s++) {                                  // цвет вдоль нормали, билинейно
         const t = (s - K - E) * DT, u = p[0] + t * nx - x0 - 0.5, v = p[1] + t * ny - y0 - 0.5;
-        const ix = Math.min(Math.floor(u), w - 2), iy = Math.min(Math.floor(v), h - 2), fx = u - ix, fy = v - iy;
+        const ix = Math.max(0, Math.min(Math.floor(u), w - 2)), iy = Math.max(0, Math.min(Math.floor(v), h - 2)), fx = u - ix, fy = v - iy;
         const q = (iy * w + ix) * 4, q2 = q + w * 4;
         for (let c = 0; c < 3; c++)
           raw[s * 3 + c] = (data[q + c] * (1 - fx) + data[q + 4 + c] * fx) * (1 - fy) + (data[q2 + c] * (1 - fx) + data[q2 + 4 + c] * fx) * fy;
@@ -196,22 +196,31 @@
       T[i] = t;
       if (st[i] === 1) { out[i].x = p[0] + t * nx; out[i].y = p[1] + t * ny; out[i].ok = true; } else out[i].ok = false;
     }
-    // выбросы: смещение против скользящей медианы уверенных соседей > 3·MAD + 2 px → неуверенно, на медиану
+    // выбросы: край e_i — вдоль нормали от сглаженного контура p̄_i (среднее точек ±3), чтобы ступеньки маски не были «выбросами»;
+    // e_i против скользящей медианы уверенных соседей > 3·MAD + 2 px → неуверенно, на p̄_i + медиана
     const hw = Math.min(MED_WIN, (n - 1) >> 1), win = new Float64Array(2 * hw + 1), med = new Float64Array(n), dev = [];
+    const BX = new Float64Array(n), BY = new Float64Array(n), Ev = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      if (st[i] !== 1) continue;
+      let sx = 0, sy = 0;
+      for (let j = -hw; j <= hw; j++) { const q = poly[(i + j + n) % n]; sx += q[0]; sy += q[1]; }
+      BX[i] = sx / (2 * hw + 1); BY[i] = sy / (2 * hw + 1);
+      Ev[i] = T[i] + (poly[i][0] - BX[i]) * NX[i] + (poly[i][1] - BY[i]) * NY[i];
+    }
     for (let i = 0; i < n; i++) {
       if (st[i] !== 1) continue;
       let c = 0;
-      for (let j = -hw; j <= hw; j++) { const q = (i + j + n) % n; if (st[q] === 1) win[c++] = T[q]; }
+      for (let j = -hw; j <= hw; j++) { const q = (i + j + n) % n; if (st[q] === 1) win[c++] = Ev[q]; }
       for (let a = 1; a < c; a++) for (let b = a; b > 0 && win[b - 1] > win[b]; b--) { const x = win[b]; win[b] = win[b - 1]; win[b - 1] = x; }
       med[i] = c & 1 ? win[c >> 1] : (win[c / 2 - 1] + win[c / 2]) / 2;
-      dev.push(Math.abs(T[i] - med[i]));
+      dev.push(Math.abs(Ev[i] - med[i]));
     }
     if (!dev.length) return out;
     dev.sort((a, b) => a - b);
     const lim = 3 * dev[dev.length >> 1] + 2;
     for (let i = 0; i < n; i++) {
-      if (st[i] !== 1 || Math.abs(T[i] - med[i]) <= lim) continue;
-      out[i].x = poly[i][0] + med[i] * NX[i]; out[i].y = poly[i][1] + med[i] * NY[i]; out[i].ok = false;
+      if (st[i] !== 1 || Math.abs(Ev[i] - med[i]) <= lim) continue;
+      out[i].x = BX[i] + med[i] * NX[i]; out[i].y = BY[i] + med[i] * NY[i]; out[i].ok = false;
     }
     return out;
   }

@@ -148,8 +148,8 @@ function scene(o) {
     }
     return {x0, y0, w, h, data};
   };
-  // маска — та же фигура грубо в 1/6 разрешения, край сдвинут наружу на grow px
-  const mw = Math.round(o.W / 6), mh = Math.round(o.H / 6), md = new Float32Array(mw * mh);
+  // маска — та же фигура грубо (клетка cell px, по умолчанию 6), край сдвинут наружу на grow px
+  const mw = Math.round(o.W / (o.cell || 6)), mh = Math.round(o.H / (o.cell || 6)), md = new Float32Array(mw * mh);
   for (let j = 0; j < mh; j++) for (let i = 0; i < mw; i++) md[j * mw + i] = edist(o, (i + 0.5) * o.W / mw, (j + 0.5) * o.H / mh) <= o.grow ? 1 : 0;
   return {pix, mask: {w: mw, h: mh, data: md}};
 }
@@ -219,10 +219,21 @@ test('refineContour: one spike (door frame at 10 px) → outlier marked, replace
   });
 });
 
+test('refineContour: coarse mask (16 px cells) + door frame → outliers replaced along the smoothed contour, not the staircase', () => {
+  const o = {cell: 16, bar: {c: [90, 70, 50], x0: 378, x1: 382, y0: 297, y1: 303}};
+  const {poly, out} = refine(o);
+  const moved = out.filter((p, i) => p.ok === false && (p.x !== poly[i][0] || p.y !== poly[i][1]));
+  assert.ok(moved.length >= 1, 'косяк не помечен');
+  for (const p of moved) assert.ok(truth(o, p) <= 2, `замена ${p.x.toFixed(1)},${p.y.toFixed(1)} в ${truth(o, p).toFixed(2)} px от края`);
+  const ok = out.filter(p => p.ok === true);
+  assert.ok(ok.length >= 0.9 * out.length, `уверенных ${ok.length} из ${out.length}`);
+  for (const p of ok) assert.ok(truth(o, p) <= 1, `${p.x.toFixed(1)},${p.y.toFixed(1)} в ${truth(o, p).toFixed(2)} px от края`);
+});
+
 test('refineContour: points outside pix untouched, ok null', () => {
   const r = [240, 60, 240, 480];                                             // правая половина снимка, со сдвигом начала
   const {poly, out} = refine({}, r);
-  const R = 18 + 8;                                                          // полоса поиска + запас на перепад (8 px)
+  const R = 26.5;                                                            // полоса поиска 18 + запас на перепад 8 + полпикселя
   let inside = 0;
   out.forEach((p, i) => {
     const [x, y] = poly[i];
