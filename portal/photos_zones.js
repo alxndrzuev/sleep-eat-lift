@@ -225,5 +225,131 @@
     return out;
   }
 
-  root.PhotosZones = {ZONES_VERSION, ZONES, CONTRAST_MIN, SEARCH, STEP, zonesFor, kind, frame, roi, stepOf, maskContour, refineContour};
+  const BAND = {shoulders: 0.30, arm: [0.25, 0.75], belly: [0.40, 0.95]};   // полосы замера: вниз от плеч, доли плеча–локтя, доли шея–таз
+  const WRIST_SKIP = 0.06;                                            // строки живота вокруг запястья (доля корпуса) не в счёт
+  const TOP = 5;                                                      // v = среднее наибольших строк/сечений
+  const TOUCH = 2;                                                    // контур в 2 px от края кадра — «касается»
+
+  /**
+   * Замер зоны, px снимка: поворот точек на frame.angle вокруг frame.center, затем строки/сечения шагом 1 px;
+   * v — среднее 5 наибольших ширин (shoulders — от левой до правой точки контура; arm, belly — отрезок, содержащий точку оси).
+   * pts = [{x, y, ok}] (refineContour). Нет замера: why «обрезано» — полоса за roi/кадром, контур касается края кадра,
+   * край измерения не проверен (ok null) или меньше 5 строк; «край» — конец отрезка на неуверенном ребре (ok false).
+   */
+  function measure(id, pts, kp, roi) {
+    const NO = why => ({v: null, why}), f = frame(id, kp), L = torsoOf(kp), n = pts ? pts.length : 0;
+    if (!f || n < 3 || !(L > 0) || !kp.w || !kp.h) return NO("обрезано");
+    const k = kind(id), co = Math.cos(f.angle), si = Math.sin(f.angle), cx = f.center[0], cy = f.center[1];
+    const rot = (x, y) => [cx + co * (x - cx) - si * (y - cy), cy + si * (x - cx) + co * (y - cy)];
+    const inv = (x, y) => [cx + co * (x - cx) + si * (y - cy), cy - si * (x - cx) + co * (y - cy)];
+    const P = pts.map(p => rot(p.x, p.y)), A = rot(f.axis[0][0], f.axis[0][1]), B = rot(f.axis[1][0], f.axis[1][1]);
+    // dim — по какой координате «строка» (1: y = v, пересечения по x; 0: x = v, пересечения по y); ap — координата оси, null — крайние точки
+    let dim, lo, hi, ap = null, skip = null;
+    if (k === "shoulders") { dim = 1; lo = (A[1] + B[1]) / 2; hi = lo + BAND.shoulders * L; }
+    else if (k === "arm") { dim = 0; lo = A[0] + BAND.arm[0] * (B[0] - A[0]); hi = A[0] + BAND.arm[1] * (B[0] - A[0]); ap = (A[1] + B[1]) / 2; }
+    else {
+      dim = 1; lo = A[1] + BAND.belly[0] * L; hi = A[1] + BAND.belly[1] * L; ap = (A[0] + B[0]) / 2;
+      const ws = ["wl", "wr"].map(w => kp.j && kp.j[w] ? rot(kp.j[w][0], kp.j[w][1])[1] : null).filter(y => y !== null);
+      skip = v => ws.some(y => Math.abs(v - y) <= WRIST_SKIP * L);
+    }
+    if (lo > hi) { const t = lo; lo = hi; hi = t; }
+    const rows = [], o = 1 - dim;
+    for (let v = lo; v <= hi; v++) {
+      if (skip && skip(v)) continue;
+      const xs = [];
+      for (let i = 0; i < n; i++) {
+        const a = P[i], b = P[(i + 1) % n];
+        if ((a[dim] <= v) !== (b[dim] <= v)) xs.push({o: a[o] + (v - a[dim]) / (b[dim] - a[dim]) * (b[o] - a[o]), i});
+      }
+      if (xs.length < 2) continue;
+      xs.sort((p, q) => p.o - q.o);
+      let s = null;
+      if (ap === null) s = [xs[0], xs[xs.length - 1]];
+      else for (let j = 0; j + 1 < xs.length; j += 2) if (xs[j].o <= ap && ap <= xs[j + 1].o) { s = [xs[j], xs[j + 1]]; break; }
+      if (s) rows.push({w: s[1].o - s[0].o, s, o0: s[0].o, o1: s[1].o});
+    }
+    if (rows.length < TOP) return NO("обрезано");
+    // прямоугольник полосы (повёрнутые координаты): вдоль — рассчитанный диапазон, поперёк — по найденным отрезкам
+    const cmin = Math.min(...rows.map(r => r.o0)), cmax = Math.max(...rows.map(r => r.o1));
+    const rx = dim === 1 ? [cmin, cmax] : [lo, hi], ry = dim === 1 ? [lo, hi] : [cmin, cmax];
+    const inside = (x, y, r) => x >= r.x - 0.5 && y >= r.y - 0.5 && x <= r.x + r.w + 0.5 && y <= r.y + r.h + 0.5;
+    const photo = {x: 0, y: 0, w: kp.w, h: kp.h};
+    for (const x of rx) for (const y of ry) {
+      const q = inv(x, y);
+      if (!inside(q[0], q[1], photo) || (roi && !inside(q[0], q[1], roi))) return NO("обрезано");
+    }
+    for (let i = 0; i < n; i++) {
+      const q = P[i], x = pts[i].x, y = pts[i].y;
+      if (q[0] >= rx[0] && q[0] <= rx[1] && q[1] >= ry[0] && q[1] <= ry[1] &&
+          (x <= TOUCH || y <= TOUCH || x >= kp.w - TOUCH || y >= kp.h - TOUCH)) return NO("обрезано");
+    }
+    const top = rows.sort((p, q) => q.w - p.w).slice(0, TOP);
+    let cut = false, weak = false;
+    for (const r of top) for (const e of r.s) for (const p of [pts[e.i], pts[(e.i + 1) % n]]) {
+      if (p.ok === null) cut = true; else if (p.ok === false) weak = true;
+    }
+    if (cut) return NO("обрезано");
+    if (weak) return NO("край");
+    return {v: top.reduce((a, r) => a + r.w, 0) / TOP, why: null};
+  }
+
+  /** Матрица вырезки для canvas.setTransform(a, b, c, d, e, f): снимок → вырезка; поворот на frame.angle, масштаб s, frame.center → ZONES[kind].at. */
+  function cropMatrix(id, kp, s) {
+    const f = frame(id, kp);
+    if (!f) return null;
+    const at = ZONES[kind(id)].at, co = s * Math.cos(f.angle), si = s * Math.sin(f.angle);
+    return [co, si, -si, co, at[0] - (co * f.center[0] - si * f.center[1]), at[1] - (si * f.center[0] + co * f.center[1])];
+  }
+
+  /** Упрощение замкнутого контура (Дуглас–Пекер, допуск tol, px); точки — [x, y] или {x, y}; возвращает исходные элементы. */
+  function simplify(pts, tol) {
+    const n = pts.length, X = p => p.x !== undefined ? p.x : p[0], Y = p => p.y !== undefined ? p.y : p[1];
+    if (n <= 3) return pts.slice();
+    let far = 1, fd = -1;                                             // разрез кольца: самая дальняя от первой точка
+    for (let i = 1; i < n; i++) { const d = Math.hypot(X(pts[i]) - X(pts[0]), Y(pts[i]) - Y(pts[0])); if (d > fd) { fd = d; far = i; } }
+    const chain = (a, b) => {                                         // a…b — индексы по кругу; → индексы оставленных точек, концы включены
+      const idx = []; for (let i = a; ; i = (i + 1) % n) { idx.push(i); if (i === b) break; }
+      const keep = new Uint8Array(idx.length); keep[0] = keep[idx.length - 1] = 1;
+      const st = [[0, idx.length - 1]];
+      while (st.length) {
+        const [i0, i1] = st.pop(), p = pts[idx[i0]], q = pts[idx[i1]];
+        const dx = X(q) - X(p), dy = Y(q) - Y(p), len = Math.hypot(dx, dy);
+        let bi = -1, bd = tol;
+        for (let i = i0 + 1; i < i1; i++) {
+          const r = pts[idx[i]], d = len ? Math.abs(dx * (Y(r) - Y(p)) - dy * (X(r) - X(p))) / len : Math.hypot(X(r) - X(p), Y(r) - Y(p));
+          if (d > bd) { bd = d; bi = i; }
+        }
+        if (bi >= 0) { keep[bi] = 1; st.push([i0, bi], [bi, i1]); }
+      }
+      return idx.filter((_, i) => keep[i]);
+    };
+    const a = chain(0, far), b = chain(far, 0);
+    return a.concat(b.slice(1, -1)).map(i => pts[i]);
+  }
+
+  /**
+   * Контур в координатах вырезки w×h: точки по матрице m (cropMatrix), упрощение с tol 1.5 (больше 400 точек — tol растёт),
+   * только внутри вырезки +20 px; целые, плоский массив [x0, y0, x1, y1, …]; выход за вырезку — разрыв «-1, -1» после участка.
+   */
+  function contourInCrop(pts, m, w, h) {
+    const M = 20, MAX = 400, X = p => p.x !== undefined ? p.x : p[0], Y = p => p.y !== undefined ? p.y : p[1];
+    const q = pts.map(p => [m[0] * X(p) + m[2] * Y(p) + m[4], m[1] * X(p) + m[3] * Y(p) + m[5]]);
+    const ins = p => p[0] >= -M && p[1] >= -M && p[0] <= w + M && p[1] <= h + M;
+    for (let tol = 1.5; ; tol *= 1.5) {
+      const s = simplify(q, tol), out = [], k = s.findIndex(p => !ins(p));
+      const put = p => { const x = Math.round(p[0]), y = Math.round(p[1]); out.push(x, x === -1 && y === -1 ? 0 : y); };   // (−1, −1) занято под разрыв
+      if (k < 0) s.forEach(put);
+      else {
+        let run = false;
+        for (let j = 1; j <= s.length; j++) {
+          const p = s[(k + j) % s.length];
+          if (ins(p)) { put(p); run = true; }
+          else if (run) { out.push(-1, -1); run = false; }
+        }
+      }
+      if (out.length <= 2 * MAX || s.length <= 3) return out;
+    }
+  }
+
+  root.PhotosZones = {ZONES_VERSION, ZONES, CONTRAST_MIN, SEARCH, STEP, zonesFor, kind, frame, roi, stepOf, maskContour, refineContour, measure, cropMatrix, simplify, contourInCrop};
 })(globalThis);

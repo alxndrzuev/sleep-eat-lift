@@ -242,3 +242,100 @@ test('refineContour: points outside pix untouched, ok null', () => {
   });
   assert.ok(inside > 100, `уточнено ${inside}`);                             // сдвиг начала pix учтён: края точные
 });
+
+// ── замеры, матрица вырезки, упрощение контура ──
+const dense = (poly, step = 4) => {                                         // замкнутый многоугольник → точки {x, y, ok} с шагом ≈ step
+  const out = [];
+  poly.forEach((a, i) => {
+    const b = poly[(i + 1) % poly.length], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+    for (let k = 0; k < n; k++) out.push({x: a[0] + (b[0] - a[0]) * k / n, y: a[1] + (b[1] - a[1]) * k / n, ok: true});
+  });
+  return out;
+};
+const spin = (p, a, c) => [c[0] + Math.cos(a) * (p[0] - c[0]) - Math.sin(a) * (p[1] - c[1]), c[1] + Math.sin(a) * (p[0] - c[0]) + Math.cos(a) * (p[1] - c[1])];
+const meas = (id, pts, kp) => js(`PhotosZones.measure(${JSON.stringify(id)}, ${JSON.stringify(pts)}, ${JSON.stringify(kp)}, PhotosZones.roi(${JSON.stringify(id)}, ${JSON.stringify(kp)}, ${kp.w}, ${kp.h}))`);
+// торс 400 px (x 300…700, y 100…1000) с руками по 60 px (x 240…300 и 700…760, y 300…700)
+const BODY = [[300, 100], [700, 100], [700, 300], [760, 300], [760, 700], [700, 700], [700, 1000], [300, 1000], [300, 700], [240, 700], [240, 300], [300, 300]];
+const KPS = {w: 1000, h: 1200, neck: [500, 100], root: [500, 1000], j: {sl: [270, 310], sr: [730, 310]}};
+
+test('measure shoulders: torso 400 px wide with arms → widest band row = 520 px', () => {
+  const m = meas('shoulders', dense(BODY), KPS);
+  assert.strictEqual(m.why, null);
+  near(m.v, 520, 0.5);
+});
+
+test('measure shoulders: same figure tilted 3° → same width ± 1 px', () => {
+  const a = 3 * Math.PI / 180, c = [500, 600], R = p => spin(p, a, c);
+  const kp = {w: 1000, h: 1200, neck: R(KPS.neck), root: R(KPS.root), j: {sl: R(KPS.j.sl), sr: R(KPS.j.sr)}};
+  const m = meas('shoulders', dense(BODY.map(R)), kp);
+  assert.strictEqual(m.why, null);
+  near(m.v, 520, 1);
+});
+
+test('measure arm: humerus at 20°, arm 110 px thick → 110 ± 1', () => {
+  const a = 20 * Math.PI / 180, S = [400, 400], R = p => spin(p, a, S);
+  const arm = [[350, 345], [750, 345], [750, 455], [350, 455]].map(R);      // вдоль плеча −50…350, толщина 110
+  const kp = {w: 1000, h: 1200, neck: [500, 200], root: [500, 1100], j: {sr: S, er: R([700, 400])}};
+  const m = meas('arm_r', dense(arm), kp);
+  assert.strictEqual(m.why, null);
+  near(m.v, 110, 1);
+});
+
+test('measure belly: torso depth 300 px; wrist in front at belly level → those rows skipped, still 300 ± 1', () => {
+  const poly = [[350, 100], [650, 100], [650, 660], [760, 660], [760, 740], [650, 740], [650, 1000], [350, 1000]];
+  const kp = {w: 1000, h: 1200, neck: [500, 100], root: [500, 1000], j: {wl: [700, 700]}};
+  const m = meas('belly', dense(poly), kp);
+  assert.strictEqual(m.why, null);
+  near(m.v, 300, 1);
+});
+
+test('measure: extreme point on ok:false edge → v null, why "край"', () => {
+  const pts = dense(BODY).map(p => Object.assign(p, {ok: p.x !== 240}));
+  assert.deepStrictEqual(meas('shoulders', pts, KPS), {v: null, why: 'край'});
+});
+
+test('measure: point outside the examined area (ok null) → "обрезано", checked before "край"', () => {
+  const pts = dense(BODY).map(p => Object.assign(p, {ok: p.x === 240 ? false : p.x === 760 ? null : true}));
+  assert.deepStrictEqual(meas('shoulders', pts, KPS), {v: null, why: 'обрезано'});
+});
+
+test('measure: band leaves the photo (elbow at the bottom edge) → v null, why "обрезано"', () => {
+  const poly = [[345, 950], [455, 950], [455, 1199], [345, 1199]];         // рука вниз, локоть далеко за нижним краем, контур обрезан кадром
+  const kp = {w: 1000, h: 1200, neck: [500, 200], root: [500, 1100], j: {sr: [400, 1000], er: [400, 1400]}};
+  assert.deepStrictEqual(meas('arm_r', dense(poly), kp), {v: null, why: 'обрезано'});
+});
+
+test('measure: contour touching the photo border inside the band → "обрезано"', () => {
+  const pts = dense(BODY.map(([x, y]) => [x === 240 ? 1 : x, y]));         // левая рука у самого края кадра
+  assert.strictEqual(meas('shoulders', pts, KPS).why, 'обрезано');
+});
+
+test('cropMatrix: shoulder centre lands at ZONES.shoulders.at, shoulder line horizontal, scale s', () => {
+  const kp = {j: {sl: [400, 1000], sr: [600, 1040]}}, s = 0.8;
+  const m = js(`PhotosZones.cropMatrix("shoulders", ${JSON.stringify(kp)}, ${s})`), at = js('PhotosZones.ZONES.shoulders.at');
+  const ap = p => [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]];
+  const c = ap([500, 1020]), l = ap(kp.j.sl), r = ap(kp.j.sr);
+  near(c[0], at[0], 1e-6); near(c[1], at[1], 1e-6);
+  near(l[1], r[1], 1e-6);
+  near(Math.hypot(r[0] - l[0], r[1] - l[1]), s * Math.hypot(200, 40), 1e-6);
+  assert.ok(r[0] > l[0]);
+});
+
+test('simplify: closed contour keeps corners, drops collinear points', () => {
+  const sq = dense([[0, 0], [100, 0], [100, 100], [0, 100]], 5);
+  const out = js(`PhotosZones.simplify(${JSON.stringify(sq)}, 1.5)`);
+  assert.strictEqual(out.length, 4);
+});
+
+test('contourInCrop: ≤ 400 points, gaps marked -1, -1', () => {
+  const m = [1, 0, 0, 1, 0, 0];
+  const circle = Array.from({length: 3000}, (_, i) => [450 + 400 * Math.cos(i / 3000 * 2 * Math.PI), 200 + 400 * Math.sin(i / 3000 * 2 * Math.PI)]);
+  const out = js(`PhotosZones.contourInCrop(${JSON.stringify(circle)}, ${JSON.stringify(m)}, 400, 400)`);
+  assert.ok(out.length % 2 === 0 && out.length / 2 <= 400);
+  assert.ok(out.every(Number.isInteger));
+  let gaps = 0, real = 0;
+  for (let i = 0; i < out.length; i += 2) { if (out[i] === -1 && out[i + 1] === -1) gaps++; else { real++; assert.ok(out[i] >= -20 && out[i] <= 420 && out[i + 1] >= -20 && out[i + 1] <= 420); } }
+  assert.ok(gaps >= 1 && real > 10);
+  const inside = js(`PhotosZones.contourInCrop(${JSON.stringify(circle.map(p => [p[0] / 5 + 100, p[1] / 5 + 100]))}, ${JSON.stringify(m)}, 400, 400)`);
+  assert.ok(inside.length / 2 <= 400 && !inside.includes(-1));
+});
