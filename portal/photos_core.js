@@ -175,7 +175,9 @@
             pts: {eyes: avg(2, 5), ears: avg(7, 8), knees: avg(25, 26), heels: avg(29, 30)},
             look: {sw: r2((p(11)[0] - p(12)[0]) / T), hw: r2((p(23)[0] - p(24)[0]) / T), zs: mean(zs),
                    up: above([[15, 11], [16, 12]]), el: above([[13, 11], [14, 12]]),
-                   dir: dirs.length ? r2(dirs.reduce((a, b) => a + b, 0) / T) : null}};
+                   dir: dirs.length ? r2(dirs.reduce((a, b) => a + b, 0) / T) : null},
+            // суставы для зон сравнения (плечи, локти, запястья, таз; левая/правая — как у MediaPipe)
+            j: {sl: p(11), sr: p(12), el: p(13), er: p(14), wl: p(15), wr: p(16), hl: p(23), hr: p(24)}};
   }
 
   /**

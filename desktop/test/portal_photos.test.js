@@ -177,7 +177,16 @@ test('keypoints from landmarks', () => {
     2: [0.48, 0.09], 5: [0.52, 0.09], 25: [0.45, 0.7], 26: [0.55, 0.7], 29: [0.45, 0.92], 30: [0.55, 0.92]};
   assert.deepStrictEqual(kp(pts), {w: 1000, h: 2000, head: [500, 200], neck: [500, 400], root: [500, 1000], ankle: [500, 1800],
     feet: [450, 550], pts: {eyes: [500, 180], ears: null, knees: [500, 1400], heels: [500, 1840]},
-    look: {sw: -0.33, hw: -0.17, zs: null, up: null, el: null, dir: null}});
+    look: {sw: -0.33, hw: -0.17, zs: null, up: null, el: null, dir: null},
+    j: {sl: [400, 400], sr: [600, 400], el: null, er: null, wl: null, wr: null, hl: [450, 1000], hr: [550, 1000]}});
+});
+
+test('keypoints: joints j — shoulders, elbows, wrists, hips in image px; invisible → null', () => {
+  const pts = {11: [0.4, 0.2], 12: [0.6, 0.2], 13: [0.35, 0.3], 14: [0.65, 0.3], 15: [0.3, 0.4], 16: [0.7, 0.4], 23: [0.45, 0.5], 24: [0.55, 0.5]};
+  const arr = Array.from({length: 33}, () => ({x: 0, y: 0, visibility: 0}));
+  for (const [i, [x, y]] of Object.entries(pts)) arr[i] = {x, y, visibility: i === '15' ? 0.1 : 0.9};
+  const r = js(`PhotosCore.keypointsFromLandmarks(${J(arr)}, 1000, 2000)`);
+  assert.deepStrictEqual(r.j, {sl: [400, 400], sr: [600, 400], el: [350, 600], er: [650, 600], wl: null, wr: [700, 800], hl: [450, 1000], hr: [550, 1000]});
 });
 
 test('pose features: sw — shoulders by x / torso, up — hands above shoulders / torso, dir — facing', () => {
