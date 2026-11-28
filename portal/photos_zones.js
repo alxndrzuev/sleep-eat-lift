@@ -232,6 +232,8 @@
   const WRIST_SKIP = 0.06;                                            // строки живота вокруг запястья (доля корпуса) не в счёт
   const TOP = 5;                                                      // v = среднее наибольших строк/сечений
   const TOUCH = 2;                                                    // контур в 2 px от края кадра — «касается»
+  const ARM_Q = 0.8;                                                  // рука: v — 5 сечений вокруг 80-го процентиля ширины (не максимум: устойчив к сбоям края)
+  const GOOD = 0.6;                                                   // рука: сечений с уверенными концами — не меньше 60 %, иначе «край»
   const SLOPE = 1, SLOPE_D = 0.01;                                    // рука: конец сечения круче 45° (наклон по соседям ±1 % корпуса) — не свободная рука
 
   /**
@@ -262,7 +264,8 @@
   /**
    * Замер зоны, px снимка: поворот точек на frame.angle вокруг frame.center, затем строки/сечения шагом 1 px;
    * v — среднее 5 наибольших ширин (shoulders — от левой до правой точки контура; arm, belly — отрезок, содержащий точку оси;
-   * arm — только сечения свободной руки, freeRun: нет их — «край»).
+   * arm — только сечения свободной руки, freeRun: нет их — «край»; из них — с уверенными концами, не меньше GOOD, иначе «край»,
+   * и v — среднее 5 сечений вокруг ARM_Q-го процентиля ширины).
    * pts = [{x, y, ok}] (refineContour). Нет замера: why «обрезано» — полоса за roi/кадром, контур касается края кадра,
    * край измерения не проверен (ok null) или меньше 5 строк; «край» — конец отрезка на неуверенном ребре (ok false, кроме
    * выбросов, заменённых по соседям, — fix).
@@ -321,6 +324,20 @@
       const q = P[i], x = pts[i].x, y = pts[i].y;
       if (q[0] >= rx[0] && q[0] <= rx[1] && q[1] >= ry[0] && q[1] <= ry[1] &&
           (x <= TOUCH || y <= TOUCH || x >= kp.w - TOUCH || y >= kp.h - TOUCH)) return NO("обрезано");
+    }
+    if (k === "arm") {                                                // рука: сечения с уверенными концами, 5 вокруг ARM_Q-го процентиля ширины
+      let cut = false;
+      const good = rows.filter(r => {
+        let g = true;
+        for (const e of r.s) for (const p of [pts[e.i], pts[(e.i + 1) % n]]) { if (p.ok === null) cut = true; else if (p.ok === false && !p.fix) g = false; }
+        return g;
+      });
+      if (cut) return NO("обрезано");
+      if (good.length < GOOD * rows.length || good.length < TOP) return NO("край");
+      good.sort((p, q) => q.w - p.w);
+      const j = Math.max(0, Math.min(good.length - TOP, Math.round((1 - ARM_Q) * (good.length - 1)) - (TOP >> 1))), sel = good.slice(j, j + TOP);
+      if (dbg) dbg.segs = sel.map(r => { const a = inv(r.v, r.o0), b = inv(r.v, r.o1); return [a[0], a[1], b[0], b[1]]; });
+      return {v: sel.reduce((a, r) => a + r.w, 0) / TOP, why: null};
     }
     const top = rows.sort((p, q) => q.w - p.w).slice(0, TOP);
     if (dbg) dbg.segs = top.map(r => { const a = dim === 1 ? inv(r.o0, r.v) : inv(r.v, r.o0), b = dim === 1 ? inv(r.o1, r.v) : inv(r.v, r.o1); return [a[0], a[1], b[0], b[1]]; });

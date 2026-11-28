@@ -369,14 +369,14 @@ test('measure shoulders: band starts at the shoulder line and runs 0.30·torso d
   near(m.v, exp, 0.5);
 });
 
-test('measure arm: thickness grows along the humerus → v = mean of the 5 sections nearest t = 0.75', () => {
+test('measure arm: thickness grows along the humerus → v = 5 sections around the 80th percentile of width (u ≈ 195)', () => {
   const a = 20 * Math.PI / 180, S = [400, 400], R = p => spin(p, a, S), th = u => 60 + 0.8 * u;
   const top = [], bot = [];
   for (let u = -50; u <= 350; u += 10) { top.push([400 + u, 400 - th(u) / 2]); bot.unshift([400 + u, 400 + th(u) / 2]); }
   const kp = {w: 1000, h: 1200, neck: [500, 200], root: [500, 1100], j: {sr: S, er: R([701, 400])}};
   const m = meas('arm_r', dense(top.concat(bot).map(R), 2), kp);                    // плечо–локоть 301 px: сечения u = 75.25 … 225.25
   assert.strictEqual(m.why, null);
-  near(m.v, th((225.25 + 224.25 + 223.25 + 222.25 + 221.25) / 5), 0.5);
+  near(m.v, th(195.25), 0.5);                                                         // 151 сечение: 80-й процентиль — 30-е от широкого
 });
 
 // рука по оси x: плечо (400, 400), локоть (700, 400), толщина 100 (y 350…450) → полоса сечений x 475…625
@@ -394,6 +394,20 @@ test('measure arm: torso merged below the arm at the shoulder end (armpit inside
   const m = meas('arm_r', dense(poly, 2), ARM_KP);
   assert.strictEqual(m.why, null);
   near(m.v, 100, 1);
+});
+
+// рука 100 px с пологим «бицепсом» 110 px у x 550; неуверенный край — у точек верхнего края с x в [a, b]
+const BULGE = [[380, 350], [530, 350], [550, 340], [570, 350], [720, 350], [720, 450], [380, 450]];
+const weakTop = (a, b) => dense(BULGE, 2).map(p => Object.assign(p, p.y < 355 && p.x >= a && p.x <= b ? {ok: false} : {}));
+
+test('measure arm: uncertain edge over the widest sections (< 40 % of them) → measured from the confident ones', () => {
+  const m = meas('arm_r', weakTop(530, 570), ARM_KP);
+  assert.strictEqual(m.why, null);
+  assert.ok(m.v >= 100 && m.v <= 110, `v ${m.v}`);
+});
+
+test('measure arm: uncertain edge over more than 40 % of the sections → "край"', () => {
+  assert.deepStrictEqual(meas('arm_r', weakTop(470, 570), ARM_KP), {v: null, why: 'край'});
 });
 
 // рука вниз: плечо (400, 1000), локоть (400, 1400) → полоса y 1100…1300; контур кончается на y 1150 (ok true, от края кадра > 2 px)
