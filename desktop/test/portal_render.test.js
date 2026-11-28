@@ -291,3 +291,99 @@ test('owner data folder: workout goal, plan, all menu items', {skip}, t => {
   if (store.read(dir, 'whoop_daily.csv').length) has(dom, 'href="training.html"');   // текущим может быть пустой профиль
   if (store.read(dir, 'plans.csv').length) has(dom, '<h2>План');
 });
+
+// «Фото»: сравнение по зонам на тестовом индексе (числа выдуманы; вырезок-файлов нет — проверяется разметка)
+const ERRS = `;(() => { const el = document.documentElement, put = m => el.setAttribute('data-errors', (el.getAttribute('data-errors') || '') + m + ' | ');
+  window.addEventListener('error', e => put(e.message)); window.addEventListener('unhandledrejection', e => put(String(e.reason)));
+  const ce = console.error; console.error = (...a) => { put(a.join(' ')); ce.apply(console, a); }; })();\n`;
+
+/** Страница «Фото» на индексе index; clicks — селекторы, по которым щёлкнуть после загрузки (по порядку). */
+function photosPage(index, clicks = []) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'health-render-data-'));
+  store.init(dir);
+  const base = site(dir);
+  try {
+    fs.appendFileSync(path.join(base, 'data', 'data.js'), ERRS);   // ошибки скриптов страницы — в атрибут <html>, видно в DOM
+    fs.mkdirSync(path.join(base, 'data', 'photos'));
+    fs.writeFileSync(path.join(base, 'data', 'photos', 'photos.js'), `window.PHOTOS_INDEX = ${JSON.stringify(index)};
+window.addEventListener('load', () => { for (const s of ${JSON.stringify(clicks)}) { const el = document.querySelector(s); if (el) el.click(); else console.error('нет ' + s); } });\n`);
+    return render(base, 'photos.html');
+  } finally { fs.rmSync(base, {recursive: true, force: true}); fs.rmSync(dir, {recursive: true, force: true}); }
+}
+
+const text = html => html.replace(/<[^>]+>/g, '');
+const ZV = require('./_portal').load('photos_core.js', 'photos_zones.js')('PhotosZones.ZONES_VERSION');
+const KP0 = {w: 3000, h: 4000, neck: [1500, 1000], root: [1500, 2200]};
+const zrec = (w, h, v, contour) => ({w, h, m: [1, 0, 0, 1, 0, 0], contour, meas: {v, why: null}});
+/** Две серии: спереди (плечи), бицепс (две руки), сбоку (живот); замеры B больше A. */
+function zonesIndex(heightCm) {
+  const photos = {};
+  for (const [date, k] of [['2026-09-01', 0], ['2026-10-01', 1]]) {
+    const ph = (pose, zones) => { photos[`${date}_${pose}`] = {date, pose, kp: KP0, v: 7, s: 1, sfit: 1, zones: Object.assign({v: ZV, s: 1}, zones)}; };
+    ph('front', {shoulders: zrec(2000, 1300, 1100 + 12 * k, [450, 420, 1550, 420, 1600, 1250, 400, 1250])});
+    ph('front_flex', {arm_r: zrec(1300, 900, 300 + 8 * k, [100, 300, 1200, 280, 1200, 620, 100, 600]),
+                      arm_l: zrec(1300, 900, 296 + 9 * k, [100, 310, 1200, 290, -1, -1, 100, 590])});
+    ph('side', {belly: zrec(1500, 1700, 700 + 3 * k, [500, 0, 1000, 0, 1050, 1700, 450, 1700])});
+  }
+  return heightCm ? {version: 1, height_cm: heightCm, photos} : {version: 1, photos};
+}
+
+test('«Фото»: zone switch, «Замеры» with a chart per line, mm with height, no errors', {skip}, () => {
+  const dom = photosPage(zonesIndex(184));
+  hasNot(dom, 'data-errors');
+  for (const z of ['Фигура', 'Плечи', 'Руки', 'Живот сбоку']) assert.match(dom, new RegExp(`<div class="seg" id="zone">[\\s\\S]*?>${z}</button>`), z);
+  assert.match(dom, /id="zrebuild"[^>]*hidden/);                   // зоны нынешней версии — пересобирать не надо
+  const card = dom.slice(dom.indexOf('id="zcard"'), dom.indexOf('id="stripCard"'));
+  assert.doesNotMatch(card, /^id="zcard"[^>]*hidden/);
+  assert.strictEqual((card.match(/<svg/g) || []).length, 3);       // плечи спереди, рука спереди, живот; сзади снимков нет — графиков нет
+  for (const n of ['Ширина по дельтам, спереди', 'Ширина руки, бицепс спереди', 'Толщина живота сбоку']) has(card, n);
+  hasNot(card, 'сзади');
+  hasNot(card, 'укажите рост');
+  hasNot(dom, 'NaN');
+  assert.match(dom, /id="zline"[^>]*hidden/);                      // «Фигура» — строки замера нет
+});
+
+test('«Фото»: «Плечи» — crops A and B, contour of A over B, measurement line', {skip}, () => {
+  for (const m of ['pair', 'slider']) {
+    const dom = photosPage(zonesIndex(184), ['#zone [data-z="shoulders"]', `#mode [data-m="${m}"]`, '#contour']);
+    hasNot(dom, 'data-errors');
+    has(dom, 'zones/2026-09-01_front_shoulders.jpg?v=7');
+    has(dom, 'zones/2026-10-01_front_shoulders.jpg?v=7');
+    assert.match(dom, /<svg class="zcontour"[^>]*viewBox="0 0 2000 1300"/, m);
+    assert.match(dom, /vector-effect="non-scaling-stroke"/);
+    has(dom, '450,420 1550,420 1600,1250 400,1250');                // контур A — из индекса, только числа
+    const line = dom.slice(dom.indexOf('id="zline"'), dom.indexOf('</div>', dom.indexOf('id="zline"')));
+    has(line, 'Ширина по дельтам, спереди');
+    assert.match(text(line), /см \(\+\d+ мм\) · шум ±\d+ мм/);
+    assert.match(dom, /id="src"[^>]*hidden/);                       // «Выровнено / Оригинал» — только для фигуры
+    hasNot(dom, 'NaN');
+  }
+});
+
+test('«Фото»: «Руки» — right and left arm pairs; without height — % and the hint', {skip}, () => {
+  const dom = photosPage(zonesIndex(null), ['#zone [data-z="arm"]', '#contour']);
+  hasNot(dom, 'data-errors');
+  has(dom, 'Правая рука');
+  has(dom, 'Левая рука');
+  for (const n of ['2026-09-01_front_flex_arm_r', '2026-10-01_front_flex_arm_r', '2026-09-01_front_flex_arm_l', '2026-10-01_front_flex_arm_l'])
+    has(dom, `zones/${n}.jpg`);
+  assert.strictEqual((dom.match(/<svg class="zcontour"/g) || []).length, 2);   // по контуру на каждую руку B
+  const line = dom.slice(dom.indexOf('id="zline"'), dom.indexOf('</div>', dom.indexOf('id="zline"')));
+  has(line, 'Ширина руки, бицепс спереди');
+  assert.match(text(line), /% к A · шум ±/);
+  assert.match(line, /title="[^"]*правая[^"]*левая/);
+  has(dom, 'укажите рост, чтобы видеть мм');
+});
+
+test('«Фото»: index without zones (before the update) — rebuild banner, no «Замеры»', {skip}, () => {
+  const idx = zonesIndex(null);
+  for (const p of Object.values(idx.photos)) delete p.zones;
+  const dom = photosPage(idx);
+  hasNot(dom, 'data-errors');
+  const i = dom.indexOf('id="zrebuild"');
+  assert.ok(i >= 0);
+  assert.doesNotMatch(dom.slice(i, dom.indexOf('>', i)), /hidden/);
+  has(dom, 'Для сравнения по зонам пересоберите фото (≈ 1–2 мин)');
+  assert.match(dom, /id="zcard"[^>]*hidden/);
+  assert.match(dom, /id="zone"[^>]*hidden/);                       // зон нет — и переключателя нет
+});

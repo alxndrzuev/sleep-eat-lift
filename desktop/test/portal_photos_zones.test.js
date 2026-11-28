@@ -489,3 +489,41 @@ test('chartSvg: band, trend, A and B marks, no NaN in the markup', () => {
   assert.match(one, /оценка грубая/);
   assert.ok(!/NaN|undefined|Infinity/.test(one), one);
 });
+
+test('fmtChange: no A (0 or less) in % mode → «нет замера», not Infinity', () => {
+  assert.deepStrictEqual(fc(0, 5, 1, null), {text: 'нет замера', within: null});
+  assert.deepStrictEqual(fc(-3, 5, 1, null), {text: 'нет замера', within: null});
+  assert.match(fc(0, 5, 1, 184).text, /^0,0 → /);                     // в мм ноль — просто число (на деле замера 0 не бывает)
+});
+
+const chart = (pts, o) => js(`PhotosZones.chartSvg(${JSON.stringify(pts)}, ${JSON.stringify(o)})`);
+const clean = svg => assert.ok(!/NaN|undefined|Infinity/.test(svg), svg);
+
+test('chartSvg: 0 and 2 points, equal values, sigma 0 — valid markup', () => {
+  const none = chart([], {sigma: 2, trend: [], rough: true});
+  assert.match(none, /^<svg [\s\S]*<\/svg>$/);
+  clean(none);
+  assert.ok(!/<circle/.test(none));
+  const two = [{date: '2026-01-01', v: 100}, {date: '2026-02-01', v: 104}];
+  const t2 = chart(two, {sigma: 2, trend: [100, 104], rough: true, a: '2026-01-01', b: '2026-02-01'});
+  clean(t2);
+  assert.strictEqual((t2.match(/<circle/g) || []).length, 2);
+  assert.match(t2, /<polygon/);
+  assert.strictEqual((t2.match(/stroke-dasharray/g) || []).length, 2);  // отметки A и B
+  assert.ok(!/stroke-dasharray/.test(chart(two, {a: '2025-06-01', b: '2026-05-01'})));   // вне ряда — не рисуются (не налезают на подписи)
+  const eq = chart([{date: '2026-01-01', v: 50}, {date: '2026-02-01', v: 50}, {date: '2026-03-01', v: 50}], {sigma: 0, trend: [50, 50, 50]});
+  clean(eq);
+  assert.ok(!/<polygon/.test(eq));                                    // σ 0 — полосы нет
+  assert.match(eq, /<polyline/);
+  const same = chart([{date: '2026-01-01', v: 50}, {date: '2026-01-01', v: 50}], {sigma: 0, trend: [50, 50]});   // одна дата
+  clean(same);
+});
+
+test('chartSvg: points with a bad date or non-finite value are skipped', () => {
+  const svg = js(`PhotosZones.chartSvg([{date: '2026-01-01', v: 100}, {date: 'не дата', v: 101}, {date: '2026-02-01', v: null},
+    {date: '2026-02-10', v: NaN}, {date: '2026-03-01', v: Infinity}, {date: '2026-03-05', v: 104}], {sigma: 1, trend: [100, 101, 0, 0, 0, 104]})`);
+  clean(svg);
+  assert.strictEqual((svg.match(/<circle/g) || []).length, 2);
+  assert.ok(!svg.includes('не дата'));
+  assert.ok(svg.includes('2026-03-05'));
+});

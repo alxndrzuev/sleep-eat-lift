@@ -490,3 +490,46 @@ test('drop zone: files dragged in from outside — overlay and upload; a photo d
   assert.deepStrictEqual(run([['start'], ['enter', IMG], ['drop', IMG], ['end'], ['enter', F]]), [null, false, false, null, true]);   // start/end ничего не возвращают (null — после JSON)
   assert.deepStrictEqual(run([['enter', ['text/plain']]]), [false]);              // не файлы — не наше
 });
+
+// зоны сравнения: buildView берёт PhotosZones (photos_zones.js) в момент вызова; не подключён — зон нет
+const jz = load('photos_core.js', 'photos_zones.js');
+const ZREC = (id, meas) => ({w: 2000, h: 1300, m: [1, 0, 0, 1, 0, 0], contour: [10, 20, 30, 40, -1, -1, 50, 60], meas: {v: meas, why: null}});
+
+test('buildView: zone urls and info from index; old index (no zones, no j) → empty maps, needRebuild true', () => {
+  const idx = {height_cm: 184, photos: {
+    '2026-07-12_front': {date: '2026-07-12', pose: 'front', kp: KP, v: 3, sfit: 0.9, zones: {v: 1, s: 0.9, shoulders: ZREC('shoulders', 520.5)}},
+    '2026-07-12_front_flex': {date: '2026-07-12', pose: 'front_flex', kp: KP, v: 4,
+      zones: {v: 1, s: 0.9, arm_r: ZREC('arm_r', 120), arm_l: {meas: {v: null, why: 'обрезано'}}}},
+    '2026-07-12_side': {date: '2026-07-12', pose: 'side', kp: null, v: 3}}};   // фигура не найдена — пересобирать нечего
+  const v = jz(`PhotosCore.buildView(${J(idx)}, {}, "../photos/")`);
+  assert.deepStrictEqual(v.zone, {'2026-07-12_front_shoulders': '../photos/zones/2026-07-12_front_shoulders.jpg?v=3',
+                                  '2026-07-12_front_flex_arm_r': '../photos/zones/2026-07-12_front_flex_arm_r.jpg?v=4'});
+  assert.deepStrictEqual(v.zoneInfo['2026-07-12_front_shoulders'],
+    {w: 2000, h: 1300, contour: [10, 20, 30, 40, -1, -1, 50, 60], meas: {v: 520.5, why: null}});
+  assert.deepStrictEqual(v.zoneInfo['2026-07-12_front_flex_arm_l'], {w: null, h: null, contour: [], meas: {v: null, why: 'обрезано'}});   // вырезки нет
+  assert.strictEqual(v.needRebuild, false);
+  assert.strictEqual(v.height_cm, 184);
+  // индекс прежних версий: kp без суставов j, зон нет
+  const old = {photos: {'2026-07-12_front': {date: '2026-07-12', pose: 'front', kp: {w: 1000, h: 4600, neck: [1, 2], root: [1, 3]}, v: 3},
+                        '2026-07-12_side': {date: '2026-07-12', pose: 'side', kp: KP, v: 3}}};
+  const o = jz(`PhotosCore.buildView(${J(old)}, {}, "../photos/")`);
+  assert.deepStrictEqual([o.zone, o.zoneInfo, o.needRebuild, o.height_cm], [{}, {}, true, null]);
+  // без photos_zones.js — зон нет и пересобирать не просим
+  const n = js(`PhotosCore.buildView(${J(old)}, {}, "../photos/")`);
+  assert.deepStrictEqual([n.zone, n.zoneInfo, n.needRebuild], [{}, {}, false]);
+});
+
+test('buildView: zones of the current version → needRebuild false', () => {
+  const ver = jz('PhotosZones.ZONES_VERSION');
+  const idx = z => ({photos: {'2026-07-12_back': {date: '2026-07-12', pose: 'back', kp: KP, v: 1, zones: {v: z, s: 1, shoulders: ZREC('shoulders', 500)}},
+                              '2026-07-12_back_flex': {date: '2026-07-12', pose: 'back_flex', kp: KP, v: 1,
+                                zones: {v: ver, s: 1, arm_r: ZREC('arm_r', 100), arm_l: ZREC('arm_l', 101)}}}});
+  const cur = jz(`PhotosCore.buildView(${J(idx(ver))}, {}, "x/")`);
+  assert.strictEqual(cur.needRebuild, false);
+  assert.strictEqual(Object.keys(cur.zone).length, 3);
+  const stale = jz(`PhotosCore.buildView(${J(idx(ver - 1))}, {}, "x/")`);    // одна поза — прежней версией зон
+  assert.strictEqual(stale.needRebuild, true);
+  assert.deepStrictEqual(Object.keys(stale.zone).sort(), ['2026-07-12_back_flex_arm_l', '2026-07-12_back_flex_arm_r']);   // устаревшие зоны не показываются
+  // рост не число — нет роста
+  assert.strictEqual(jz(`PhotosCore.buildView({height_cm: "x", photos: {}}, {}, "x/").height_cm`), null);
+});

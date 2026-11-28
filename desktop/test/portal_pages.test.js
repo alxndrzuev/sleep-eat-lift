@@ -32,7 +32,7 @@ test('food week dialog sits inside .viz-root (theme colours and font live there)
 test('photos page scripts: data, photo index, logic, processing — in order', () => {
   const h = source('photos.html');
   order(h, ['<script src="../data/data.js"></script>', '<script src="dataset.js"></script>', '<script src="../data/photos/photos.js"></script>',
-            '<script src="photos_core.js"></script>', '<script src="photos_app.js"></script>']);
+            '<script src="photos_core.js"></script>', '<script src="photos_zones.js"></script>', '<script src="photos_app.js"></script>']);
   assert.ok(!h.includes('photos_data.js'));
 });
 

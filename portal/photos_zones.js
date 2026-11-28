@@ -414,15 +414,17 @@
     return x;
   }
 
+  const DAY = /^\d{4}-\d{2}-\d{2}$/;
   const num = (x, d) => x.toFixed(d).replace(".", ",");
   const signed = (x, d) => { const t = Math.abs(x).toFixed(d); return (Number(t) === 0 ? "" : x < 0 ? "−" : "+") + t.replace(".", ","); };
 
   /**
    * Подпись изменения A → B (a, b, sigma — px шаблона): с ростом — «47,1 → 47,6 см (+5 мм) · шум ±3 мм», без — «+1,1 % к A · шум ±0,6 %».
-   * within — |b − a| < 2·sigma (тогда в текст добавляется «в пределах погрешности»); нет a или b → «нет замера».
+   * within — |b − a| < 2·sigma (тогда в текст добавляется «в пределах погрешности»); нет a или b → «нет замера»
+   * (без роста и a ≤ 0 — тоже: проценты к нулю не считаются).
    */
   function fmtChange(a, b, sigma, heightCm) {
-    if (a == null || b == null) return {text: "нет замера", within: null};
+    if (a == null || b == null || (!(heightCm > 0) && !(a > 0))) return {text: "нет замера", within: null};
     const within = Math.abs(b - a) < 2 * sigma, tail = within ? " · в пределах погрешности" : "";
     if (heightCm > 0) {
       const mm = x => x * heightCm * 10 / FRAME_HS;
@@ -432,13 +434,18 @@
   }
 
   /**
-   * SVG-график ряда: точки (цвет серии 1), линия тренда, полоса ±2σ вокруг тренда, отметки A и B (даты; цвета серий 1 и 2),
+   * SVG-график ряда: точки (цвет серии 1), линия тренда, полоса ±2σ вокруг тренда, отметки A и B (даты в пределах ряда; цвета серий 1 и 2),
    * подпись «оценка грубая». opts: {sigma, trend, rough, a, b, width, height, fmt (v → подпись оси)}. Только числа и даты.
+   * Точки с неверной датой или нечисловым v пропускаются (вместе со своим значением тренда).
    */
   function chartSvg(points, opts) {
     const o = opts || {}, W = o.width || 360, H = o.height || 160, fmt = o.fmt || (v => String(Math.round(v)));
-    const L = 46, R = 10, T = 10, B = 22, sg = o.sigma || 0, tr = o.trend || [];
-    const t = d => Date.parse(d + "T00:00:00Z"), ts = points.map(p => t(p.date)).filter(Number.isFinite);
+    const t = d => DAY.test(String(d)) ? Date.parse(d + "T00:00:00Z") : NaN, tr0 = o.trend || [];
+    const keep = (points || []).map((p, i) => i).filter(i => points[i] && Number.isFinite(t(points[i].date)) && Number.isFinite(points[i].v));
+    points = keep.map(i => points[i]);
+    const L = 46, R = 10, T = 10, B = 22, sg = Number.isFinite(o.sigma) ? o.sigma : 0, tr1 = keep.map(i => tr0[i]);
+    const tr = tr0.length && tr1.every(Number.isFinite) ? tr1 : [];   // тренд с дырами — без тренда и полосы
+    const ts = points.map(p => t(p.date));
     const lo0 = Math.min(...ts), span = Math.max(...ts) - lo0;
     const ys = points.map(p => p.v).concat(tr.flatMap(v => [v - 2 * sg, v + 2 * sg]).filter(Number.isFinite));
     let y0 = Math.min(...ys), y1 = Math.max(...ys);
@@ -456,7 +463,7 @@
     if (tr.length === points.length && points.length > 1)
       s += `<polyline points="${points.map((p, i) => `${f(X(p.date))},${f(Y(tr[i]))}`).join(" ")}" fill="none" stroke="var(--series-1)" stroke-width="1.5"/>`;
     for (const [d, c] of [[o.a, "var(--series-1)"], [o.b, "var(--series-2)"]])
-      if (d && Number.isFinite(t(d))) s += `<line x1="${f(X(d))}" x2="${f(X(d))}" y1="${T}" y2="${H - B}" stroke="${c}" stroke-width="1" stroke-dasharray="3 3"/>`;
+      if (d && t(d) >= lo0 && t(d) <= lo0 + span) s += `<line x1="${f(X(d))}" x2="${f(X(d))}" y1="${T}" y2="${H - B}" stroke="${c}" stroke-width="1" stroke-dasharray="3 3"/>`;
     for (const p of points) {
       const c = p.date === o.b ? "var(--series-2)" : "var(--series-1)", big = p.date === o.a || p.date === o.b;
       s += `<circle cx="${f(X(p.date))}" cy="${f(Y(p.v))}" r="${big ? 4.5 : 3}" fill="${c}"/>`;

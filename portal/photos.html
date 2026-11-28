@@ -129,6 +129,32 @@ img{-webkit-user-drag:none;user-select:none}   /* клик по снимку н�
 .bar-p{height:6px;border-radius:3px;background:var(--grid);overflow:hidden;margin-top:10px}
 .bar-p i{display:block;height:100%;background:var(--series-1);width:0;transition:width .2s}
 @media (max-width:640px){.pair{grid-template-columns:1fr}}
+/* зоны сравнения: вырезки A и B одного размера, контур A поверх B, строка замера, карточка «Замеры» */
+[hidden]{display:none!important}
+.chk{display:inline-flex;align-items:center;gap:5px;color:var(--text-secondary);cursor:pointer;user-select:none}
+.chk input{margin:0;accent-color:var(--series-1)}
+.pair.zp-shoulders{max-width:1100px}.pair.zp-arm{max-width:820px}.pair.zp-belly{max-width:860px}
+.slider.zs-shoulders{max-width:900px}.slider.zs-arm{max-width:620px}.slider.zs-belly{max-width:620px}
+.zfig{position:relative;border-radius:8px;overflow:hidden;background:var(--grid)}
+.zfig img{width:100%;display:block}
+.zcontour{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.zcontour g{fill:none;stroke-linejoin:round;stroke-linecap:round}
+.zcontour .halo{stroke:rgba(255,255,255,.7);stroke-width:4}
+.zcontour .ln{stroke:var(--series-1);stroke-width:2}
+.zarm{margin:0 auto}.zarm+.zarm{margin-top:14px}
+.zarm-arm.p{max-width:820px}.zarm-arm.s{max-width:620px}   /* подпись руки — над своей парой */
+.zt{font-weight:600;font-size:13px;color:var(--text-secondary);margin:0 0 6px}
+.znone{display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;border-radius:8px;background:var(--grid);color:var(--text-muted)}
+.zline{margin-top:12px;text-align:center;font-size:15px}
+.zline .zn{color:var(--text-secondary)}
+.zline.within b{font-weight:600;color:var(--text-secondary)}
+.zbanner{display:flex;gap:10px 14px;align-items:center;flex-wrap:wrap;background:color-mix(in srgb,var(--warn) 12%,var(--surface-1))}
+.zhead{display:flex;gap:8px 18px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.zhead h2{margin:0}
+.zhead input{font:inherit;color:var(--text-primary);background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:4px 8px;width:70px}
+.zcharts{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px 18px;--muted:var(--text-muted)}
+.zc b{display:block;font-size:13px;margin-bottom:2px}
+.zc svg{width:100%;height:auto;display:block}
 </style>
 </head>
 <body>
@@ -146,16 +172,28 @@ img{-webkit-user-drag:none;user-select:none}   /* клик по снимку н�
   <p class="muted">Фото сохраняются в папку <b>data/photos</b> внутри папки проекта: оригинал как есть и версия, выровненная под один масштаб фигуры. В первый раз Chrome попросит один раз выбрать папку — выберите папку проекта <b>sleep-eat-lift</b> (в ней лежат portal и data): страница сама найдёт или создаст в ней data/photos. Так устроена защита в браузере: страница с диска может писать только туда, куда вы разрешили.</p>
 </div>
 
+<div class="card zbanner" id="zrebuild" hidden><span>Для сравнения по зонам пересоберите фото (≈ 1–2 мин)</span>
+  <button class="btn main" id="zRebuildBtn">Пересобрать всё</button></div>
+
 <div class="card" id="compare">
   <div class="bar">
+    <div class="seg" id="zone" hidden></div>
     <div class="seg" id="poses"></div>
     <div class="seg" id="mode"><button data-m="pair" class="on">Рядом</button><button data-m="slider">Ползунок</button></div>
     <div class="seg" id="src"><button data-s="aligned" class="on">Выровнено</button><button data-s="orig">Оригинал</button></div>
+    <label class="chk" id="contourL" hidden title="Контур серии A (синий) поверх снимка B"><input type="checkbox" id="contour"> Контур</label>
     <span><span class="dotA"></span><select id="selA"></select></span>
     <span><span class="dotB"></span><select id="selB"></select></span>
   </div>
   <div id="view"></div>
+  <div class="zline" id="zline" hidden></div>
   <div class="note" id="notes"></div>
+</div>
+
+<div class="card" id="zcard" hidden>
+  <div class="zhead"><h2>Замеры</h2><span id="zheight"></span></div>
+  <div class="zcharts" id="zcharts"></div>
+  <div class="muted" style="margin-top:8px">Точки — серии, линия — тренд, полоса — шум ±2σ: изменение внутри полосы — погрешность съёмки и обработки, а не рост. Пунктир — серии A и B. Меньше 5 серий — оценка шума грубая.</div>
 </div>
 
 <div class="card" id="stripCard">
@@ -178,17 +216,19 @@ img{-webkit-user-drag:none;user-select:none}   /* клик по снимку н�
 <script src="whatsnew.js"></script>
 <script src="../data/photos/photos.js"></script>
 <script src="photos_core.js"></script>
+<script src="photos_zones.js"></script>
 <script src="photos_guide.js"></script>
 <script src="photos_fs.js"></script>
 <script src="photos_app.js"></script>
 <script>
 const BASE = "../data/photos/";
-const P = PhotosCore, APP = PhotosApp;
+const P = PhotosCore, APP = PhotosApp, ZN = window.PhotosZones;
 const POSES = P.POSES.map(p => [p, P.POSE_NAMES[p]]);
 const DATA_ = typeof DATA !== "undefined" ? DATA : {};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
-let D, dates = [], pose = "front", mode = "pair", src = "aligned", A, B;
+let D, IDX, LN = [], dates = [], pose = "front", mode = "pair", src = "aligned", A, B;
+let zone = "figure", contour = false;            // зона сравнения: figure — вся фигура; shoulders | arm | belly — вырезки по зоне
 const fmt = d => new Date(d + "T12:00").toLocaleDateString("ru-RU", {day:"numeric", month:"short", year:"numeric"});
 const plural = (n, one, few, many) => n % 10 === 1 && n % 100 !== 11 ? one : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? few : many;
 const S = d => D.sessions.find(s => s.date === d);
@@ -201,7 +241,10 @@ const th = (d, p) => D.thumb[`${d}_${p}`] || "";
 
 /** Индекс фото (data/photos/photos.js) → данные страницы и всё, что от них зависит. */
 function setIndex(index, newest) {
-  D = P.buildView(index || {photos: {}}, DATA_, BASE);
+  IDX = index || {photos: {}};
+  D = P.buildView(IDX, DATA_, BASE);
+  // ряды замеров по линиям (плечи спереди, сзади, …) и их шум — по всем сериям, px шаблона
+  LN = ZN ? ZN.LINES.map(l => { const pts = ZN.series(IDX, l.id); return {l, pts, nz: ZN.noise(pts.map(p => p.v), ZN.NOISE_FLOOR[l.zone])}; }) : [];
   dates = D.sessions.map(s => s.date);
   if (!dates.includes(A)) A = dates[0];
   if (newest || !dates.includes(B)) B = dates[dates.length - 1];
@@ -212,19 +255,37 @@ function setIndex(index, newest) {
   $("sub").textContent = dates.length ? `${dates.length} ${plural(dates.length, "серия", "серии", "серий")} · ${fmt(dates[0])} — ${fmt(dates[dates.length - 1])}` : "";
   $("compare").hidden = $("stripCard").hidden = !dates.length;
   $("empty").hidden = !!dates.length;
+  $("zrebuild").hidden = !(dates.length && D.needRebuild);
+  $("zcard").hidden = !LN.some(x => x.pts.length);
+  zoneButtons();
   poseButtons();
+  heightField();
   if (dates.length) render();
 }
 
+const ZONE_NAMES = {figure: "Фигура", shoulders: "Плечи", arm: "Руки", belly: "Живот сбоку"};
+const ARM_NAMES = {arm_r: "Правая рука", arm_l: "Левая рука"};   // по человеку: arm_r — его правая
+/** Позы зоны, у которых есть вырезки (хоть у одной серии); «Фигура» — все позы папки. */
+const zonePoses = z => z === "figure" ? (D.poses.length ? D.poses : P.POSES)
+  : D.poses.filter(p => ZN.ZONES[z].poses.includes(p) && ZN.zonesFor(p).some(id => Object.keys(D.zoneInfo).some(k => k.endsWith(`_${p}_${id}`))));
+/** Кнопки зон — «Фигура» и зоны с вырезками; зон нет (старый индекс) — переключателя нет. */
+function zoneButtons() {
+  const list = ["figure", ...(ZN ? Object.keys(ZN.ZONES) : [])].filter(z => z === "figure" || zonePoses(z).length), el = $("zone");
+  el.innerHTML = list.map(z => `<button data-z="${z}">${ZONE_NAMES[z]}</button>`).join("");
+  el.hidden = list.length < 2;
+  if (!list.includes(zone)) zone = "figure";
+}
 const poses = $("poses");
-/** Кнопки поз — только для тех, что есть в папке (например, «Сбоку слева» — если такие снимки загружены). */
+/** Кнопки поз — только для тех, что есть в папке (например, «Сбоку слева» — если такие снимки загружены); в зоне — только её позы. */
 function poseButtons() {
-  const list = D.poses.length ? D.poses : P.POSES;
+  const list = zonePoses(zone);
   poses.innerHTML = "";
   list.forEach(k => { const b = document.createElement("button"); b.textContent = P.POSE_NAMES[k]; b.dataset.p = k; poses.appendChild(b); });
   if (!list.includes(pose)) pose = list[0];
 }
 poses.onclick = e => { if (e.target.dataset.p) { pose = e.target.dataset.p; render(); } };
+$("zone").onclick = e => { if (e.target.dataset.z) { zone = e.target.dataset.z; poseButtons(); render(); } };
+$("contour").onchange = () => { contour = $("contour").checked; render(); };
 $("mode").onclick = e => { if (e.target.dataset.m) { mode = e.target.dataset.m; render(); } };
 $("src").onclick = e => { if (e.target.dataset.s) { src = e.target.dataset.s; render(); } };
 for (const id of ["selA", "selB"]) $(id).onchange = () => { if (id === "selA") A = $(id).value; else B = $(id).value; render(); };
@@ -233,6 +294,133 @@ function cap(d, cls, has) {
   const s = S(d);
   const w = inApp ? `<button class="link" data-w="${d}" title="Поправить вес на дату серии">${wt(s)}</button>` : wt(s);
   return `<figcaption><span class="${cls}"></span><b>${fmt(d)}</b> · ${w}${has ? ` · <button class="link del" data-del="${d}_${pose}">удалить снимок</button>` : ""}</figcaption>`;
+}
+
+// ---------- зоны: вырезки, контур, строка замера, карточка «Замеры» ----------
+const zkey = (d, id) => `${d}_${pose}_${id}`;
+const zsize = id => ZN.ZONES[ZN.kind(id)];
+/** Контур серии A в зоне id — SVG поверх вырезки (координаты вырезки, разрывы «-1, -1»); только числа из индекса. */
+function contourSvg(id) {
+  const info = D.zoneInfo[zkey(A, id)], c = info && info.contour, z = zsize(id);
+  if (!c || c.length < 4) return "";
+  const runs = [[]];
+  for (let i = 0; i + 1 < c.length; i += 2) {
+    const x = Number(c[i]), y = Number(c[i + 1]);
+    if (x === -1 && y === -1) runs.push([]);
+    else if (Number.isFinite(x) && Number.isFinite(y)) runs[runs.length - 1].push(`${x},${y}`);
+  }
+  const tag = runs.length === 1 ? "polygon" : "polyline";        // без разрывов — замкнутый
+  const shapes = runs.filter(r => r.length > 1).map(r => `<${tag} vector-effect="non-scaling-stroke" points="${r.join(" ")}"/>`).join("");
+  return shapes ? `<svg class="zcontour" viewBox="0 0 ${z.w} ${z.h}" preserveAspectRatio="none" aria-hidden="true"><g class="halo">${shapes}</g><g class="ln">${shapes}</g></svg>` : "";
+}
+/** Почему у серии d нет вырезки зоны id. */
+function zoneMissing(d, id) {
+  const p = IDX.photos[`${d}_${pose}`], info = D.zoneInfo[zkey(d, id)];
+  if (!p) return `Снимка «${P.POSE_NAMES[pose]}» за эту дату нет`;
+  if (!p.kp) return "Фигура на снимке не найдена";
+  if (info && info.meas && info.meas.why === "обрезано") return "Зона не попала в кадр целиком";
+  return "Зона не посчитана — пересоберите фото";
+}
+function zoneFig(d, id, cls, overlay) {
+  const u = D.zone[zkey(d, id)], z = zsize(id);
+  if (!u) return `<figure><div class="znone" style="aspect-ratio:${z.w}/${z.h}">${esc(zoneMissing(d, id))}</div>${cap(d, cls, false)}</figure>`;
+  return `<figure><div class="zfig"><a href="${esc(u)}" target="_blank"><img src="${esc(u)}" alt="" style="aspect-ratio:${z.w}/${z.h}"></a>${overlay ? contourSvg(id) : ""}</div>${cap(d, cls, false)}</figure>`;
+}
+/** Ползунок: слева A, справа B; extra — поверх обоих (контур). */
+function slider(imgB, imgA, extra, cls) {
+  return `<div class="slider${cls ? " " + cls : ""}">${imgB}<div class="top">${imgA}</div>${extra || ""}<div class="line"></div>
+    <span class="tag" style="left:8px">${fmt(A)} · ${wt(S(A))}</span><span class="tag" style="right:8px">${fmt(B)} · ${wt(S(B))}</span></div>`;
+}
+function wireSliders() {
+  $("view").querySelectorAll(".slider").forEach(sl => {
+    const top = sl.querySelector(".top"), ln = sl.querySelector(".line"), ti = top.querySelector("img");
+    const set = x => { const r = sl.getBoundingClientRect(); const p = Math.max(0, Math.min(1, (x - r.left) / r.width)); top.style.width = p * 100 + "%"; ln.style.left = p * 100 + "%"; ti.style.width = r.width + "px"; };
+    const r0 = () => set(sl.getBoundingClientRect().left + sl.getBoundingClientRect().width / 2);
+    sl.querySelector("img").onload = r0; r0();
+    let drag = false;
+    sl.onpointerdown = e => { drag = true; sl.setPointerCapture(e.pointerId); set(e.clientX); };
+    sl.onpointermove = e => { if (drag) set(e.clientX); };
+    sl.onpointerup = () => drag = false;
+  });
+}
+/** Сравнение по зоне: «Рядом» — вырезки A и B одного размера (руки — по паре на каждую), «Ползунок» — одна над другой. */
+function zoneView() {
+  const ids = ZN.zonesFor(pose), k = ZN.kind(ids[0] || zone);
+  return ids.map(id => {
+    const uA = D.zone[zkey(A, id)], uB = D.zone[zkey(B, id)], z = zsize(id);
+    const head = ids.length > 1 ? `<div class="zt">${ARM_NAMES[id]}</div>` : "";
+    const sl = mode === "slider" && uA && uB;
+    const body = sl
+      ? slider(`<img src="${esc(uB)}" alt="" style="aspect-ratio:${z.w}/${z.h}">`, `<img src="${esc(uA)}" alt="">`, contour ? contourSvg(id) : "", `zs-${k}`)
+      : `<div class="pair zp-${k}">${zoneFig(A, id, "dotA", false)}${zoneFig(B, id, "dotB", contour)}</div>`;
+    return `<div class="zarm zarm-${k} ${sl ? "s" : "p"}">${head}${body}</div>`;
+  }).join("");
+}
+const lineOf = () => LN.find(x => x.l.poses.includes(pose));
+const WHY = {"край": "край тела не найден уверенно", "обрезано": "зона обрезана"};
+/** Почему у серии d нет замера линии. */
+function noMeas(d) {
+  const p = IDX.photos[`${d}_${pose}`];
+  if (!p) return `${fmt(d)}: снимка нет`;
+  const why = ZN.zonesFor(pose).map(id => D.zoneInfo[zkey(d, id)]).filter(Boolean).map(i => i.meas && WHY[i.meas.why]).find(Boolean);
+  return `${fmt(d)}: ${why || "зоны не посчитаны"}`;
+}
+/** Строка под сравнением: A → B, разница и шум линии (по всем её сериям); руки — среднее, каждая — в подсказке. */
+function zoneLine() {
+  const x = lineOf(), el = $("zline");
+  el.hidden = zone === "figure" || !x;
+  if (el.hidden) return;
+  const a = x.pts.find(p => p.date === A), b = x.pts.find(p => p.date === B), h = D.height_cm, sg = x.nz.sigma;
+  const r = ZN.fmtChange(a && a.v, b && b.v, sg, h);
+  el.className = "zline" + (r.within ? " within" : "");
+  if (r.within === null) {
+    const miss = [[A, a], [B, b]].filter(([d, v], i, all) => !v && all.findIndex(q => q[0] === d) === i).map(([d]) => noMeas(d));
+    el.innerHTML = `${esc(x.l.name)}: <span class="zn">нет замера — ${esc(miss.join("; "))}</span>`;
+    return;
+  }
+  const [change, ...rest] = r.text.split(" · ");
+  const tip = x.l.zone === "arm" ? ["r", "l"].map(s => `${s === "r" ? "правая" : "левая"}: ${ZN.fmtChange(a[s], b[s], sg, h).text.split(" · ")[0]}`).join(" · ") : "";
+  el.innerHTML = `<span${tip ? ` title="${esc(tip)}"` : ""}>${esc(x.l.name)}${tip ? " (среднее двух рук)" : ""}: <b>${esc(change)}</b> <span class="zn">· ${esc(rest.join(" · "))}${x.nz.rough ? " · оценка грубая" : ""}</span></span>`;
+}
+const num1 = v => Math.abs(v).toFixed(1).replace(".", ",");
+const sgn1 = v => (v >= 0.05 ? "+" : v <= -0.05 ? "−" : "") + num1(v);
+/** Карточка «Замеры»: по графику на линию с данными; с ростом — см, без — % к первой серии. */
+function zoneCharts() {
+  const h = D.height_cm;
+  $("zcharts").innerHTML = LN.filter(x => x.pts.length).map(({l, pts, nz}) => {
+    const k = h ? h / P.FRAME.HS : 100 / pts[0].v, c = h ? 0 : -100, tf = v => k * v + c;   // px шаблона → см или % к первой
+    const svg = ZN.chartSvg(pts.map(p => ({date: p.date, v: tf(p.v)})), {sigma: nz.sigma * k, trend: nz.trend.map(tf), rough: nz.rough, a: A, b: B,
+      width: 340, height: 150, fmt: h ? (v => v.toFixed(1).replace(".", ",")) : (v => sgn1(v) + " %")});
+    const noise = h ? `шум ±${Math.round(nz.sigma * k * 10)} мм` : `шум ±${num1(nz.sigma * k)} %`;
+    const unit = h ? "см" : "% к первой серии";
+    return `<div class="zc"><b>${esc(l.name)}, ${unit}</b>${svg}<div class="muted">${noise} · ${pts.length} ${plural(pts.length, "серия", "серии", "серий")}</div></div>`;
+  }).join("");
+}
+let canWrite = inApp;                            // рост можно записать: приложение или в браузере уже выбрана папка
+APP.hasDir().then(ok => { if (ok && !canWrite) { canWrite = true; heightField(); } }).catch(() => {});
+/** Поле «Рост, см» в «Замерах» (пишется в индекс фото); без роста — подсказка. */
+function heightField() {
+  const h = D.height_cm, hint = h ? "" : `<span class="muted">укажите рост, чтобы видеть мм</span>`;
+  $("zheight").innerHTML = (canWrite ? `<label><span class="lab">Рост, см</span><input id="hcm" inputmode="decimal" value="${h ? String(h).replace(".", ",") : ""}" placeholder="—"></label>
+    <button class="btn" id="hsave">Сохранить</button> ` : "") + hint + `<div class="bad" id="herr" hidden></div>`;
+  if (!canWrite) return;
+  $("hsave").onclick = saveHeight;
+  $("hcm").onkeydown = e => { if (e.key === "Enter") saveHeight(); };
+}
+async function saveHeight() {
+  const err = m => { $("herr").textContent = m; $("herr").hidden = !m; };
+  let cm;
+  try { cm = ZN.parseHeight($("hcm").value); } catch (e) { return err(e.message); }
+  if (busy) return err("Идёт запись фото — дождитесь конца");
+  busy = true;
+  try {
+    const dir = await APP.getDir({interactive: true});
+    if (!dir) { busy = false; return err("Нет доступа к папке с фото"); }
+    const index = await APP.setHeight(dir, cm);
+    const near = await reloadIndex(index.folder_id);
+    busy = false;
+    setIndex(near ? window.PHOTOS_INDEX : index);
+  } catch (e) { busy = false; err(e.message || String(e)); }
 }
 function fig(d, cls) {
   const u = img(d, pose);
@@ -245,24 +433,24 @@ function render() {
   document.querySelectorAll("#mode button").forEach(b => b.classList.toggle("on", b.dataset.m === mode));
   document.querySelectorAll("#src button").forEach(b => b.classList.toggle("on", b.dataset.s === src));
   $("selA").value = A; $("selB").value = B;
+  $("zone").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.z === zone));
+  $("src").hidden = zone !== "figure";
+  $("contourL").hidden = zone === "figure";
+  $("contour").checked = contour;
   const v = $("view");
-  if (mode === "pair" || !img(A, pose) || !img(B, pose)) {           // для ползунка нужны оба снимка
+  if (zone !== "figure") v.innerHTML = zoneView();
+  else if (mode === "pair" || !img(A, pose) || !img(B, pose)) {     // для ползунка нужны оба снимка
     v.innerHTML = `<div class="pair">${fig(A, "dotA")}${fig(B, "dotB")}</div>`;
   } else {
-    v.innerHTML = `<div class="slider" id="sl"><img src="${img(B, pose)}" onerror="this.onerror=null;this.src=th('${B}','${pose}')"><div class="top" id="top"><img src="${img(A, pose)}" id="topimg" onerror="this.onerror=null;this.src=th('${A}','${pose}')"></div><div class="line" id="ln"></div>
-      <span class="tag" style="left:8px">${fmt(A)} · ${wt(S(A))}</span><span class="tag" style="right:8px">${fmt(B)} · ${wt(S(B))}</span></div>`;
-    const sl = $("sl"), top = $("top"), ln = $("ln"), ti = $("topimg");
-    const set = x => { const r = sl.getBoundingClientRect(); const p = Math.max(0, Math.min(1, (x - r.left) / r.width)); top.style.width = p * 100 + "%"; ln.style.left = p * 100 + "%"; ti.style.width = r.width + "px"; };
-    const r0 = () => set(sl.getBoundingClientRect().left + sl.getBoundingClientRect().width / 2);
-    sl.querySelector("img").onload = r0; r0();
-    let drag = false;
-    sl.onpointerdown = e => { drag = true; sl.setPointerCapture(e.pointerId); set(e.clientX); };
-    sl.onpointermove = e => { if (drag) set(e.clientX); };
-    sl.onpointerup = () => drag = false;
+    v.innerHTML = slider(`<img src="${img(B, pose)}" onerror="this.onerror=null;this.src=th('${B}','${pose}')">`,
+                         `<img src="${img(A, pose)}" onerror="this.onerror=null;this.src=th('${A}','${pose}')">`);
   }
+  wireSliders();
+  zoneLine();
+  zoneCharts();
   const n = [];
   [A, B].filter((d, i, a) => D.feet_cut.includes(d) && a.indexOf(d) === i).forEach(d => n.push(`<div class="muted">${fmt(d)}: стопы у края кадра или обрезаны — масштаб и линия пола оценены по другим точкам</div>`));
-  [A, B].filter((d, i, a) => a.indexOf(d) === i && !D.aligned[`${d}_${pose}`] && D.img[`${d}_${pose}`])
+  [A, B].filter((d, i, a) => zone === "figure" && a.indexOf(d) === i && !D.aligned[`${d}_${pose}`] && D.img[`${d}_${pose}`])
     .forEach(d => n.push(`<div class="muted">${fmt(d)}: фигура на снимке не найдена — показан оригинал без выравнивания</div>`));
   $("notes").innerHTML = n.join("");
   $("strip").innerHTML = D.sessions.map(s =>
@@ -527,7 +715,8 @@ async function saveWeight(date, value, failed) {
   manualW[date] = P.parseKg(value);
   return true;
 }
-$("rebuildBtn").onclick = () => {
+/** «Пересобрать всё» — внизу страницы и на плашке «пересоберите фото» (зоны после обновления). */
+function rebuild() {
   if (busy || !confirm("Перечитать все оригиналы из папки data/photos и заново выровнять их и пересобрать превью? Займёт несколько минут — страницу не закрывать.")) return;
   job = {title: "Пересборка", items: []};
   modal.hidden = false;
@@ -538,7 +727,8 @@ $("rebuildBtn").onclick = () => {
     const sk = res.skipped.length ? `<p class="warn">Не по шаблону ГГГГ-ММ-ДД_поза, пропущены: ${res.skipped.map(esc).join(", ")}</p>` : "";
     await afterWrite(res, `Пересобрано снимков: ${res.saved}.` + sk);
   });
-};
+}
+$("rebuildBtn").onclick = $("zRebuildBtn").onclick = rebuild;
 
 /** Вес под снимком — поправить вес на дату серии. */
 $("view").addEventListener("click", async e => {
@@ -589,7 +779,9 @@ async function afterWrite(res, head) {
   setIndex(near ? window.PHOTOS_INDEX : res.index, true);
   const parts = [`<p class="good">${head}</p>`];
   if (res.noFigure.length) parts.push(`<p class="warn">Фигура не найдена — сохранены без выравнивания: ${res.noFigure.map(esc).join(", ")}</p>`);
-  if (res.failed.length) parts.push(`<p class="bad">Не получилось: ${res.failed.map(f => `${esc(f.name)} (${esc(f.error)})`).join("; ")}</p>`);
+  const lost = res.failed.filter(f => !f.zones), noZones = res.failed.filter(f => f.zones);   // сбой зон снимок не теряет
+  if (lost.length) parts.push(`<p class="bad">Не получилось: ${lost.map(f => `${esc(f.name)} (${esc(f.error)})`).join("; ")}</p>`);
+  if (noZones.length) parts.push(`<p class="warn">Зоны не посчитаны: ${noZones.map(f => `${esc(f.name)} (${esc(f.error)})`).join("; ")} — снимок сохранён, сравнение по зонам для него недоступно</p>`);
   if (!near) parts.push(`<p class="bad">Страница не видит сохранённое в папке <b>data/photos</b> внутри папки проекта — похоже, выбрана другая папка. Нажмите внизу страницы «Выбрать другую папку», выберите папку проекта sleep-eat-lift и сохраните ещё раз.</p>`);
   busy = false;
   message(job.title, parts.join(""));

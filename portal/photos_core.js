@@ -466,9 +466,16 @@
     return kg;
   }
 
-  /** Индекс data/photos/photos.js + DATA портала → данные страницы (та же форма, что у прежнего photos_data.js). */
+  /**
+   * Индекс data/photos/photos.js + DATA портала → данные страницы (та же форма, что у прежнего photos_data.js).
+   * Зоны (если подключён photos_zones.js): zone — {«имя_зона»: адрес вырезки zones/…jpg}, zoneInfo — {«имя_зона»: {w, h, contour,
+   * meas}} (вырезки нет — w, h null), только зоны нынешней версии; needRebuild — есть снимок позы с зонами и с точками фигуры,
+   * но без зон или с другой их версией; height_cm — рост из индекса или null.
+   */
   function buildView(index, data, base) {
     const photos = (index && index.photos) || {}, img = {}, aligned = {}, thumb = {}, cut = new Set(), dates = new Set();
+    const Z = root.PhotosZones, zone = {}, zoneInfo = {};
+    let needRebuild = false;
     for (const [name, p] of Object.entries(photos)) {
       const q = `${name}.jpg?v=${p.v || 0}`;
       img[name] = `${base}view/${q}`;
@@ -476,11 +483,24 @@
       if (p.kp) aligned[name] = `${base}aligned/${q}`;
       if (p.feet_cut) cut.add(p.date);
       dates.add(p.date);
+      const ids = Z && p.kp ? Z.zonesFor(p.pose) : [];
+      if (!ids.length) continue;
+      if (!p.zones || p.zones.v !== Z.ZONES_VERSION) { needRebuild = true; continue; }
+      for (const id of ids) {
+        const z = p.zones[id], key = `${name}_${id}`;
+        if (!z) continue;
+        const crop = z.w > 0 && z.h > 0;
+        zoneInfo[key] = {w: crop ? z.w : null, h: crop ? z.h : null, contour: Array.isArray(z.contour) ? z.contour : [],
+                         meas: z.meas || {v: null, why: null}};
+        if (crop) zone[key] = `${base}zones/${key}.jpg?v=${p.v || 0}`;
+      }
     }
+    const hc = index && index.height_cm;
     return {
       sessions: [...dates].sort().map(date => ({date, weight: nearestWeight(data && data.weight, date)})),
       img, aligned, thumb, feet_cut: [...cut].sort(),
       poses: POSES.filter(p => Object.values(photos).some(x => x.pose === p)),
+      zone, zoneInfo, needRebuild, height_cm: typeof hc === "number" && hc > 0 ? hc : null,
     };
   }
 
