@@ -496,7 +496,7 @@ const jz = load('photos_core.js', 'photos_zones.js');
 const ZREC = (id, meas) => ({w: 2000, h: 1300, m: [1, 0, 0, 1, 0, 0], contour: [10, 20, 30, 40, -1, -1, 50, 60], meas: {v: meas, why: null}});
 
 test('buildView: zone urls and info from index; old index (no zones, no j) → empty maps, needRebuild true', () => {
-  const idx = {height_cm: 184, photos: {
+  const idx = {height_cm: 175, photos: {
     '2026-07-12_front': {date: '2026-07-12', pose: 'front', kp: KP, v: 3, sfit: 0.9, zones: {v: 2, s: 0.9, shoulders: ZREC('shoulders', 520.5)}},
     '2026-07-12_front_flex': {date: '2026-07-12', pose: 'front_flex', kp: KP, v: 4,
       zones: {v: 2, s: 0.9, arm_r: ZREC('arm_r', 120), arm_l: {meas: {v: null, why: 'обрезано'}}}},
@@ -508,7 +508,7 @@ test('buildView: zone urls and info from index; old index (no zones, no j) → e
     {w: 2000, h: 1300, contour: [10, 20, 30, 40, -1, -1, 50, 60], meas: {v: 520.5, why: null}});
   assert.deepStrictEqual(v.zoneInfo['2026-07-12_front_flex_arm_l'], {w: null, h: null, contour: [], meas: {v: null, why: 'обрезано'}});   // вырезки нет
   assert.strictEqual(v.needRebuild, false);
-  assert.strictEqual(v.height_cm, 184);
+  assert.strictEqual(v.height_cm, 175);
   // индекс прежних версий: kp без суставов j, зон нет
   const old = {photos: {'2026-07-12_front': {date: '2026-07-12', pose: 'front', kp: {w: 1000, h: 4600, neck: [1, 2], root: [1, 3]}, v: 3},
                         '2026-07-12_side': {date: '2026-07-12', pose: 'side', kp: KP, v: 3}}};

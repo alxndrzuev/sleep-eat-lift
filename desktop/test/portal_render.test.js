@@ -329,7 +329,7 @@ function zonesIndex(heightCm) {
 }
 
 test('«Фото»: zone switch, «Замеры» with a chart per line, mm with height, no errors', {skip}, () => {
-  const dom = photosPage(zonesIndex(184));
+  const dom = photosPage(zonesIndex(175));
   hasNot(dom, 'data-errors');
   for (const z of ['Фигура', 'Плечи', 'Руки', 'Живот сбоку']) assert.match(dom, new RegExp(`<div class="seg" id="zone">[\\s\\S]*?>${z}</button>`), z);
   assert.match(dom, /id="zrebuild"[^>]*hidden/);                   // зоны нынешней версии — пересобирать не надо
@@ -345,7 +345,7 @@ test('«Фото»: zone switch, «Замеры» with a chart per line, mm with
 
 test('«Фото»: «Плечи» — crops A and B, contour of A over B, measurement line', {skip}, () => {
   for (const m of ['pair', 'slider']) {
-    const dom = photosPage(zonesIndex(184), ['#zone [data-z="shoulders"]', `#mode [data-m="${m}"]`, '#contour']);
+    const dom = photosPage(zonesIndex(175), ['#zone [data-z="shoulders"]', `#mode [data-m="${m}"]`, '#contour']);
     hasNot(dom, 'data-errors');
     has(dom, 'zones/2026-09-01_front_shoulders.jpg?v=7');
     has(dom, 'zones/2026-10-01_front_shoulders.jpg?v=7');

@@ -485,7 +485,7 @@
     return Object.assign(res, {index: await writeIndex(dir, index), saved: savedOf(entries, res), skipped});
   }
 
-  /** Рост для замеров в мм: «184», «184,5» → index.height_cm; неверное значение — ошибка, индекс не меняется. */
+  /** Рост для замеров в мм: «175», «175,5» → index.height_cm; неверное значение — ошибка, индекс не меняется. */
   async function setHeight(dir, cm) {
     const Z = Zn();
     if (!Z) throw new Error("Зоны не подключены");

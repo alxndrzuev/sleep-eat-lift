@@ -624,7 +624,7 @@
     return {trend, sigma: rough ? floor : Math.max(1.4826 * median(values.map((v, i) => Math.abs(v - trend[i]))), floor), rough};
   }
 
-  /** Рост из поля ввода: «184», «184,5» → см; вне 100–250 или не число → ошибка. */
+  /** Рост из поля ввода: «175», «175,5» → см; вне 100–250 или не число → ошибка. */
   function parseHeight(v) {
     const t = String(v == null ? "" : v).trim().replace(",", "."), x = /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN;
     if (!(x >= 100 && x <= 250)) throw new Error("Рост: число от 100 до 250 см");
@@ -636,7 +636,7 @@
   const signed = (x, d) => { const t = Math.abs(x).toFixed(d); return (Number(t) === 0 ? "" : x < 0 ? "−" : "+") + t.replace(".", ","); };
 
   /**
-   * Подпись изменения A → B (a, b, sigma — px шаблона): с ростом — «47,1 → 47,6 см (+5 мм) · шум ±3 мм», без — «+1,1 % к A · шум ±0,6 %».
+   * Подпись изменения A → B (a, b, sigma — px шаблона): с ростом — «47,1 → 47,6 см (+5 мм) · шум ±6 мм» (шум — ±2σ, как полоса на графике), без — «+1,1 % к A · шум ±1,2 %».
    * within — |b − a| < 2·sigma (тогда в текст добавляется «в пределах погрешности»); нет a или b → «нет замера»
    * (без роста и a ≤ 0 — тоже: проценты к нулю не считаются).
    */
@@ -645,9 +645,9 @@
     const within = Math.abs(b - a) < 2 * sigma, tail = within ? " · в пределах погрешности" : "";
     if (heightCm > 0) {
       const mm = x => x * heightCm * 10 / FRAME_HS;
-      return {text: `${num(mm(a) / 10, 1)} → ${num(mm(b) / 10, 1)} см (${signed(mm(b) - mm(a), 0)} мм) · шум ±${num(mm(sigma), 0)} мм${tail}`, within};
+      return {text: `${num(mm(a) / 10, 1)} → ${num(mm(b) / 10, 1)} см (${signed(mm(b) - mm(a), 0)} мм) · шум ±${num(mm(2 * sigma), 0)} мм${tail}`, within};
     }
-    return {text: `${signed((b - a) / a * 100, 1)} % к A · шум ±${num(sigma / a * 100, 1)} %${tail}`, within};
+    return {text: `${signed((b - a) / a * 100, 1)} % к A · шум ±${num(2 * sigma / a * 100, 1)} %${tail}`, within};
   }
 
   /**

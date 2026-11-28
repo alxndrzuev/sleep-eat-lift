@@ -56,11 +56,11 @@ test('rebuildAll keeps height_cm', async () => {
   const {root, dir, app} = page();
   fs.mkdirSync(path.join(root, 'originals'));
   fs.writeFileSync(path.join(root, 'originals', '2026-11-01_front.jpg'), 'X');
-  await app.writeIndex(dir, {version: 1, folder_id: 'f1', height_cm: 184, photos: {}});
+  await app.writeIndex(dir, {version: 1, folder_id: 'f1', height_cm: 175, photos: {}});
   const res = await app.rebuildAll(dir);
   assert.strictEqual(res.failed.length, 1);                          // снимок не разобрался (библиотек нет) — рост всё равно на месте
   const index = await app.readIndex(dir);
-  assert.strictEqual(index.height_cm, 184);
+  assert.strictEqual(index.height_cm, 175);
   assert.strictEqual(index.folder_id, 'f1');
 });
 
@@ -80,12 +80,12 @@ test('removePhoto removes zone crops too', async () => {
 test('setHeight: writes height_cm, bad value → error, index unchanged', async () => {
   const {dir, app} = page();
   await app.writeIndex(dir, {version: 1, folder_id: 'f1', photos: {}});
-  const index = await app.setHeight(dir, '184,5');
-  assert.strictEqual(index.height_cm, 184.5);
-  assert.strictEqual((await app.readIndex(dir)).height_cm, 184.5);
+  const index = await app.setHeight(dir, '175,5');
+  assert.strictEqual(index.height_cm, 175.5);
+  assert.strictEqual((await app.readIndex(dir)).height_cm, 175.5);
   await assert.rejects(app.setHeight(dir, 'abc'), /Рост/);
   await assert.rejects(app.setHeight(dir, '30'), /Рост/);
-  assert.deepStrictEqual(plain(await app.readIndex(dir)), {version: 1, folder_id: 'f1', photos: {}, height_cm: 184.5});
+  assert.deepStrictEqual(plain(await app.readIndex(dir)), {version: 1, folder_id: 'f1', photos: {}, height_cm: 175.5});
 });
 
 // синтетический снимок 1000×2000: «тело» — прямоугольник x ∈ [300, 700), y ∈ [200, 1800), фон темнее; маска — грубая (1/8)
