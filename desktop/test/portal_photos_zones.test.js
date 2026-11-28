@@ -376,3 +376,116 @@ test('measure: band fits the photo but extends past roi → "обрезано"',
   assert.deepStrictEqual(measRoi(downKp(1600), {x: 0, y: 0, w: 1000, h: 1200}), {v: null, why: 'обрезано'});
   near(measRoi(downKp(1600), {x: 0, y: 0, w: 1000, h: 1400}).v, 110, 1);
 });
+
+// ---- ряды замеров, шум, мм, график ----
+const zone = v => ({w: 1, h: 1, m: [1, 0, 0, 1, 0, 0], contour: [], meas: {v, why: v == null ? 'нет' : null}});
+const idx = photos => ({version: 1, folder_id: 'x', photos});
+const ser = (index, line) => js(`PhotosZones.series(${JSON.stringify(index)}, ${JSON.stringify(line)})`);
+
+test('series: v in template px via sfit, falls back to s, arm = mean of both', () => {
+  const index = idx({
+    '2026-01-01_front': {date: '2026-01-01', pose: 'front', s: 2, sfit: 3, zones: {v: 1, s: 2, shoulders: zone(100)}},
+    '2026-01-05_front': {date: '2026-01-05', pose: 'front', s: 2, zones: {v: 1, s: 2, shoulders: zone(100)}},
+    '2026-01-02_front_flex': {date: '2026-01-02', pose: 'front_flex', s: 1, zones: {v: 1, s: 1, arm_r: zone(40), arm_l: zone(50)}},
+    '2026-01-03_front_flex': {date: '2026-01-03', pose: 'front_flex', s: 1, zones: {v: 1, s: 1, arm_r: zone(40), arm_l: zone(null)}},
+    '2026-01-04_back_flex': {date: '2026-01-04', pose: 'back_flex', s: 1, zones: {v: 1, s: 1, arm_r: zone(40), arm_l: zone(50)}}});
+  assert.deepStrictEqual(ser(index, 'shoulders_front'), [{date: '2026-01-01', v: 300}, {date: '2026-01-05', v: 200}]);
+  assert.deepStrictEqual(ser(index, 'arm_front'), [{date: '2026-01-02', v: 45, r: 40, l: 50}, {date: '2026-01-03', v: 40, r: 40, l: null}]);
+  assert.deepStrictEqual(ser(index, 'arm_back'), [{date: '2026-01-04', v: 45, r: 40, l: 50}]);
+});
+
+test('series: photos without zones, stale version or no measurement skipped', () => {
+  const index = idx({
+    '2026-01-01_front': {date: '2026-01-01', pose: 'front', s: 1},
+    '2026-01-02_front': {date: '2026-01-02', pose: 'front', s: 1, zones: {v: 0, s: 1, shoulders: zone(100)}},
+    '2026-01-03_front': {date: '2026-01-03', pose: 'front', s: 1, zones: {v: 1, s: 1, shoulders: zone(null)}},
+    '2026-01-04_front': {date: '2026-01-04', pose: 'front', s: 1, zones: {v: 1, s: 1}},
+    '2026-01-05_front': {date: '2026-01-05', pose: 'front', s: 1, zones: {v: 1, s: 1, shoulders: zone(90)}}});
+  assert.deepStrictEqual(ser(index, 'shoulders_front'), [{date: '2026-01-05', v: 90}]);
+});
+
+test('series: belly takes side, side_left only without side on that date', () => {
+  const index = idx({
+    '2026-01-01_side': {date: '2026-01-01', pose: 'side', s: 1, zones: {v: 1, s: 1, belly: zone(10)}},
+    '2026-01-01_side_left': {date: '2026-01-01', pose: 'side_left', s: 1, zones: {v: 1, s: 1, belly: zone(20)}},
+    '2026-01-02_side_left': {date: '2026-01-02', pose: 'side_left', s: 1, zones: {v: 1, s: 1, belly: zone(30)}},
+    '2026-01-03_side': {date: '2026-01-03', pose: 'side', s: 1, zones: {v: 1, s: 1, belly: zone(null)}},
+    '2026-01-03_side_left': {date: '2026-01-03', pose: 'side_left', s: 1, zones: {v: 1, s: 1, belly: zone(40)}}});
+  assert.deepStrictEqual(ser(index, 'belly'), [{date: '2026-01-01', v: 10}, {date: '2026-01-02', v: 30}, {date: '2026-01-03', v: 40}]);
+});
+
+const nz = (vals, floor) => js(`PhotosZones.noise(${JSON.stringify(vals)}, ${floor})`);
+
+test('noise: known jitter around a line → sigma ≈ its MAD', () => {
+  const vals = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i, k) => 100 + 2 * i + (k % 2 ? 3 : -3));
+  const r = nz(vals, 1);
+  assert.strictEqual(r.rough, false);
+  assert.strictEqual(r.trend.length, vals.length);
+  assert.ok(r.sigma > 2 && r.sigma < 6, String(r.sigma));
+  assert.ok(Math.abs(r.sigma - 1.4826 * 3) < 2, String(r.sigma));
+});
+
+test('noise: floor applies when data is smoother than the floor', () => {
+  assert.strictEqual(nz([1, 2, 3, 4, 5, 6], 7).sigma, 7);
+});
+
+test('noise: < 5 values → rough, sigma = floor', () => {
+  const r = nz([10, 50, 12, 90], 5);
+  assert.strictEqual(r.rough, true);
+  assert.strictEqual(r.sigma, 5);
+  assert.strictEqual(r.trend.length, 4);
+  assert.deepStrictEqual(nz([], 5), {trend: [], sigma: 5, rough: true});
+  assert.deepStrictEqual(nz([8], 5).trend, [8]);
+});
+
+test('noise: trend is a window-3 median, edges window 2', () => {
+  assert.deepStrictEqual(nz([1, 9, 2, 3, 4], 1).trend, [5, 2, 3, 3, 3.5]);
+});
+
+test('parseHeight: "184,5" → 184.5; "1840", "18,4", "" → error', () => {
+  const p = v => js(`PhotosZones.parseHeight(${JSON.stringify(v)})`);
+  assert.strictEqual(p('184'), 184);
+  assert.strictEqual(p('184,5'), 184.5);
+  assert.strictEqual(p(' 184.5 '), 184.5);
+  for (const bad of ['1840', '18,4', '', 'abc', null]) assert.throws(() => p(bad), /Рост: число от 100 до 250 см/);
+});
+
+const fc = (a, b, s, h) => js(`PhotosZones.fmtChange(${a}, ${b}, ${s}, ${h})`);
+
+test('fmtChange: mm with height, % without, within noise → «в пределах погрешности», null → «нет замера»', () => {
+  // 4300 px шаблона = 184 см → 1 px = 0,4279 мм
+  const k = 4300 / 1840;                                              // px на мм
+  const r = fc(470 * k, 475 * k + 0.01, 3 * k, 184);
+  assert.strictEqual(r.within, true);
+  assert.match(r.text, /^47,0 → 47,5 см \(\+5 мм\) · шум ±3 мм/);
+  assert.match(r.text, /в пределах погрешности/);
+  const r2 = fc(470 * k, 490 * k, 3 * k, 184);
+  assert.strictEqual(r2.text, '47,0 → 49,0 см (+20 мм) · шум ±3 мм');
+  assert.strictEqual(r2.within, false);
+  const r3 = fc(490 * k, 470 * k, 3 * k, 184);
+  assert.strictEqual(r3.text, '49,0 → 47,0 см (−20 мм) · шум ±3 мм');
+  const p = fc(100, 101.1, 0.6, null);
+  assert.strictEqual(p.text, '+1,1 % к A · шум ±0,6 % · в пределах погрешности');
+  assert.match(p.text, /^\+1,1 % к A · шум ±0,6 %/);
+  assert.strictEqual(p.within, true);
+  assert.match(fc(100, 90, 1, null).text, /^−10,0 % к A/);
+  assert.deepStrictEqual(fc(null, 5, 1, 184), {text: 'нет замера', within: null});
+  assert.deepStrictEqual(fc(5, null, 1, null), {text: 'нет замера', within: null});
+});
+
+test('chartSvg: band, trend, A and B marks, no NaN in the markup', () => {
+  const pts = [['2026-01-01', 100], ['2026-01-10', 104], ['2026-02-01', 98], ['2026-03-01', 110], ['2026-03-05', 112]].map(([date, v]) => ({date, v}));
+  const n = js(`PhotosZones.noise(${JSON.stringify(pts.map(p => p.v))}, 2)`);
+  const svg = js(`PhotosZones.chartSvg(${JSON.stringify(pts)}, ${JSON.stringify({sigma: n.sigma, trend: n.trend, rough: n.rough, a: '2026-01-01', b: '2026-03-05', width: 400, height: 200})})`);
+  assert.match(svg, /^<svg [^>]*width="400"[^>]*height="200"[^>]*viewBox="0 0 400 200"/);
+  assert.ok(svg.endsWith('</svg>'));
+  assert.ok(!/NaN|undefined|Infinity/.test(svg), svg);
+  assert.ok(svg.includes('var(--series-1)') && svg.includes('var(--series-2)'));
+  assert.match(svg, /<polygon/);                                      // полоса ±2σ
+  assert.match(svg, /<polyline/);                                     // тренд
+  assert.strictEqual((svg.match(/<circle/g) || []).length >= 5, true);
+  assert.ok(!/оценка грубая/.test(svg));                              // 5 точек — оценка не грубая
+  const one = js(`PhotosZones.chartSvg([{date: '2026-01-01', v: 5}], ${JSON.stringify({sigma: 3, trend: [5], rough: true, a: '2026-01-01', b: null, width: 300, height: 150})})`);
+  assert.match(one, /оценка грубая/);
+  assert.ok(!/NaN|undefined|Infinity/.test(one), one);
+});

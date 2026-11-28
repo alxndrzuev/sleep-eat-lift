@@ -5,6 +5,8 @@
 (function (root) {
   "use strict";
   const ZONES_VERSION = 1;
+  const FRAME_HS = root.PhotosCore.FRAME.HS;                           // рост в шаблоне, px (4300)
+  const esc = x => String(x).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
   // размер вырезки и куда ставится опорная точка — px шаблона (= px вырезки)
   const ZONES = {shoulders: {poses: ["front", "back"], w: 2000, h: 1300, at: [1000, 480]},
                  arm: {poses: ["front_flex", "back_flex"], w: 1300, h: 900, at: [650, 450]},
@@ -352,5 +354,118 @@
     }
   }
 
-  root.PhotosZones = {ZONES_VERSION, ZONES, CONTRAST_MIN, SEARCH, STEP, zonesFor, kind, frame, roi, stepOf, maskContour, refineContour, measure, cropMatrix, simplify, contourInCrop};
+  // ---- ряды замеров, шум, перевод в мм, график ----
+  const NOISE_FLOOR = {shoulders: 7, arm: 5, belly: 7};              // нижняя граница шума, px шаблона (≈ 3 / 2 / 3 мм); уточняется на своих снимках
+  const LINES = [
+    {id: "shoulders_front", zone: "shoulders", poses: ["front"], name: "Ширина по дельтам, спереди"},
+    {id: "shoulders_back", zone: "shoulders", poses: ["back"], name: "Ширина по дельтам, сзади"},
+    {id: "arm_front", zone: "arm", poses: ["front_flex"], name: "Ширина руки, бицепс спереди"},
+    {id: "arm_back", zone: "arm", poses: ["back_flex"], name: "Ширина руки, бицепс сзади"},
+    {id: "belly", zone: "belly", poses: ["side", "side_left"], name: "Толщина живота сбоку"}];
+
+  /**
+   * Ряд линии замеров по индексу фото: [{date, v}] по возрастанию даты, v — px шаблона (замер × sfit, нет sfit — × s).
+   * Рука — среднее arm_r и arm_l (одна есть — она), плюс {r, l} для подсказки. Снимки без зон, с устаревшей версией зон
+   * или без замера пропускаются; у даты берётся первая поза линии с замером (живот: side, иначе side_left).
+   */
+  function series(index, lineId) {
+    const line = LINES.find(l => l.id === lineId), out = [];
+    if (!line) return out;
+    const byDate = {};
+    for (const p of Object.values((index && index.photos) || {})) if (p && line.poses.includes(p.pose)) (byDate[p.date] = byDate[p.date] || {})[p.pose] = p;
+    for (const date of Object.keys(byDate).sort()) {
+      for (const pose of line.poses) {
+        const p = byDate[date][pose], z = p && p.zones;
+        if (!z || z.v !== ZONES_VERSION) continue;
+        const k = p.sfit != null ? p.sfit : p.s, val = id => z[id] && z[id].meas && Number.isFinite(z[id].meas.v) ? z[id].meas.v * k : null;
+        if (!(k > 0)) continue;
+        if (line.zone === "arm") {
+          const r = val("arm_r"), l = val("arm_l");
+          if (r == null && l == null) continue;
+          out.push({date, v: r == null ? l : l == null ? r : (r + l) / 2, r, l});
+        } else {
+          const v = val(line.zone);
+          if (v == null) continue;
+          out.push({date, v});
+        }
+        break;
+      }
+    }
+    return out;
+  }
+
+  const median = a => { const s = a.slice().sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; };
+
+  /**
+   * Шум ряда: тренд — скользящая медиана окна 3 (по краям окно 2); sigma = max(1.4826 · медиана |v − тренд|, floor);
+   * меньше 5 значений — оценка грубая (rough), sigma = floor.
+   */
+  function noise(values, floor) {
+    const n = values.length;
+    const trend = values.map((_, i) => median(values.slice(Math.max(0, i - 1), Math.min(n, i + 2))));
+    const rough = n < 5;
+    return {trend, sigma: rough ? floor : Math.max(1.4826 * median(values.map((v, i) => Math.abs(v - trend[i]))), floor), rough};
+  }
+
+  /** Рост из поля ввода: «184», «184,5» → см; вне 100–250 или не число → ошибка. */
+  function parseHeight(v) {
+    const t = String(v == null ? "" : v).trim().replace(",", "."), x = /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN;
+    if (!(x >= 100 && x <= 250)) throw new Error("Рост: число от 100 до 250 см");
+    return x;
+  }
+
+  const num = (x, d) => x.toFixed(d).replace(".", ",");
+  const signed = (x, d) => { const t = Math.abs(x).toFixed(d); return (Number(t) === 0 ? "" : x < 0 ? "−" : "+") + t.replace(".", ","); };
+
+  /**
+   * Подпись изменения A → B (a, b, sigma — px шаблона): с ростом — «47,1 → 47,6 см (+5 мм) · шум ±3 мм», без — «+1,1 % к A · шум ±0,6 %».
+   * within — |b − a| < 2·sigma (тогда в текст добавляется «в пределах погрешности»); нет a или b → «нет замера».
+   */
+  function fmtChange(a, b, sigma, heightCm) {
+    if (a == null || b == null) return {text: "нет замера", within: null};
+    const within = Math.abs(b - a) < 2 * sigma, tail = within ? " · в пределах погрешности" : "";
+    if (heightCm > 0) {
+      const mm = x => x * heightCm * 10 / FRAME_HS;
+      return {text: `${num(mm(a) / 10, 1)} → ${num(mm(b) / 10, 1)} см (${signed(mm(b) - mm(a), 0)} мм) · шум ±${num(mm(sigma), 0)} мм${tail}`, within};
+    }
+    return {text: `${signed((b - a) / a * 100, 1)} % к A · шум ±${num(sigma / a * 100, 1)} %${tail}`, within};
+  }
+
+  /**
+   * SVG-график ряда: точки (цвет серии 1), линия тренда, полоса ±2σ вокруг тренда, отметки A и B (даты; цвета серий 1 и 2),
+   * подпись «оценка грубая». opts: {sigma, trend, rough, a, b, width, height, fmt (v → подпись оси)}. Только числа и даты.
+   */
+  function chartSvg(points, opts) {
+    const o = opts || {}, W = o.width || 360, H = o.height || 160, fmt = o.fmt || (v => String(Math.round(v)));
+    const L = 46, R = 10, T = 10, B = 22, sg = o.sigma || 0, tr = o.trend || [];
+    const t = d => Date.parse(d + "T00:00:00Z"), ts = points.map(p => t(p.date)).filter(Number.isFinite);
+    const lo0 = Math.min(...ts), span = Math.max(...ts) - lo0;
+    const ys = points.map(p => p.v).concat(tr.flatMap(v => [v - 2 * sg, v + 2 * sg]).filter(Number.isFinite));
+    let y0 = Math.min(...ys), y1 = Math.max(...ys);
+    if (!ys.length || !Number.isFinite(y0)) { y0 = 0; y1 = 1; }
+    const pad = (y1 - y0) * 0.1 || 1; y0 -= pad; y1 += pad;
+    const X = d => L + (span > 0 ? (t(d) - lo0) / span : 0.5) * (W - L - R), Y = v => T + (y1 - v) / (y1 - y0) * (H - T - B);
+    const f = x => (Math.round(x * 10) / 10).toString();
+    let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">`;
+    for (const v of [y0 + pad, (y0 + y1) / 2, y1 - pad])
+      s += `<line x1="${L}" x2="${W - R}" y1="${f(Y(v))}" y2="${f(Y(v))}" stroke="var(--grid, #ddd)" stroke-width="1"/><text x="${L - 4}" y="${f(Y(v) + 3)}" text-anchor="end" font-size="10" fill="var(--muted, #888)">${fmt(v)}</text>`;
+    if (tr.length === points.length && points.length > 1 && sg > 0) {
+      const up = points.map((p, i) => `${f(X(p.date))},${f(Y(tr[i] + 2 * sg))}`), dn = points.map((p, i) => `${f(X(p.date))},${f(Y(tr[i] - 2 * sg))}`).reverse();
+      s += `<polygon points="${up.concat(dn).join(" ")}" fill="var(--series-1)" fill-opacity="0.15" stroke="none"/>`;
+    }
+    if (tr.length === points.length && points.length > 1)
+      s += `<polyline points="${points.map((p, i) => `${f(X(p.date))},${f(Y(tr[i]))}`).join(" ")}" fill="none" stroke="var(--series-1)" stroke-width="1.5"/>`;
+    for (const [d, c] of [[o.a, "var(--series-1)"], [o.b, "var(--series-2)"]])
+      if (d && Number.isFinite(t(d))) s += `<line x1="${f(X(d))}" x2="${f(X(d))}" y1="${T}" y2="${H - B}" stroke="${c}" stroke-width="1" stroke-dasharray="3 3"/>`;
+    for (const p of points) {
+      const c = p.date === o.b ? "var(--series-2)" : "var(--series-1)", big = p.date === o.a || p.date === o.b;
+      s += `<circle cx="${f(X(p.date))}" cy="${f(Y(p.v))}" r="${big ? 4.5 : 3}" fill="${c}"/>`;
+    }
+    if (points.length) s += `<text x="${L}" y="${H - 6}" font-size="10" fill="var(--muted, #888)">${esc(points[0].date)}</text><text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="10" fill="var(--muted, #888)">${esc(points[points.length - 1].date)}</text>`;
+    if (o.rough) s += `<text x="${W - R}" y="${T + 8}" text-anchor="end" font-size="10" fill="var(--muted, #888)">оценка грубая</text>`;
+    return s + "</svg>";
+  }
+
+  root.PhotosZones = {ZONES_VERSION, ZONES, CONTRAST_MIN, SEARCH, STEP, zonesFor, kind, frame, roi, stepOf, maskContour, refineContour, measure, cropMatrix, simplify, contourInCrop,
+    NOISE_FLOOR, LINES, series, noise, parseHeight, fmtChange, chartSvg};
 })(globalThis);
