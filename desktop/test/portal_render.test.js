@@ -383,7 +383,7 @@ test('«Фото»: index without zones (before the update) — rebuild banner, 
   const i = dom.indexOf('id="zrebuild"');
   assert.ok(i >= 0);
   assert.doesNotMatch(dom.slice(i, dom.indexOf('>', i)), /hidden/);
-  has(dom, 'Для сравнения по зонам пересоберите фото (≈ 1–2 мин)');
+  has(dom, 'Для сравнения по зонам пересоберите фото (несколько минут)');
   assert.match(dom, /id="zcard"[^>]*hidden/);
   assert.match(dom, /id="zone"[^>]*hidden/);                       // зон нет — и переключателя нет
 });
