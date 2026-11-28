@@ -416,6 +416,75 @@ test('refineContour: points outside pix untouched, ok null', () => {
   assert.ok(inside > 100, `уточнено ${inside}`);                             // сдвиг начала pix учтён: края точные
 });
 
+// --- макушка и подошвы: тот же поиск края по одной точке вдоль вертикали (эллипс BASE: макушка y 90, низ y 510, x 240) ---
+/** refinePoint по сцене o: точка pt, направление dir, область снимка r (по умолчанию весь снимок; 'box' — pointBox вокруг pt). */
+function refinePt(o, pt, dir, r) {
+  const ctx = load('photos_core.js', 'photos_zones.js');
+  ctx(`(globalThis.edist = ${edist}, globalThis.scene = ${scene}, 0)`);
+  const s = JSON.stringify(Object.assign({}, BASE, o));
+  const q = r === 'box' ? `(b => [b.x, b.y, b.w, b.h])(PhotosZones.pointBox(${J(pt)}, ${J(KP)}, ${BASE.W}, ${BASE.H}))` : J(r || [0, 0, BASE.W, BASE.H]);
+  return ctx(`(() => { const s = scene(${s}), q = ${q}; return PhotosZones.refinePoint(s.pix(...q), ${J(pt)}, ${J(dir)}, ${J(KP)}); })()`);
+}
+const TO_UP = [0, -1], TO_DOWN = [0, 1];
+
+test('refinePoint: crown off by 10 px on a blurred head edge → within 0.5 px', () => {
+  for (const y of [80, 100]) {                                               // маска выше и ниже края
+    const r = refinePt({}, [240, y], TO_UP);
+    assert.strictEqual(r.ok, true, `y ${y}`);
+    assert.strictEqual(r.pt[0], 240);                                        // только по вертикали
+    assert.ok(Math.abs(r.pt[1] - 90) <= 0.5, `y ${y} → ${r.pt[1]}`);
+  }
+});
+
+test('refinePoint: dark hair on a light wall → crown on the hair edge (body colour from the hair just inside)', () => {
+  // волосы — верх эллипса до y 140 (тёмно-каштановые, почти без оттенка), стена светлая и белая; шум 3
+  for (const bg of [[225, 222, 215], [246, 245, 242]]) for (const noise of [0, 3]) {
+    const r = refinePt({bg, noise, cloth: {c: [45, 35, 30], x0: -1e4, y0: -1e4, y1: 140}}, [240, 100], TO_UP);
+    assert.strictEqual(r.ok, true, `${bg} шум ${noise}`);
+    assert.ok(Math.abs(r.pt[1] - 90) <= 0.5, `${bg} шум ${noise} → ${r.pt[1]}`);
+  }
+});
+
+test('refinePoint: soles on a grey floor, mask 8 px inside → within 0.5 px', () => {
+  const r = refinePt({bg: [150, 148, 145]}, [240, 502], TO_DOWN);
+  assert.strictEqual(r.ok, true);
+  assert.ok(Math.abs(r.pt[1] - 510) <= 0.5, `→ ${r.pt[1]}`);
+});
+
+test('refinePoint: no contrast → unchanged, ok false', () => {
+  for (const [body, pt, dir] of [[[228, 224, 218], [240, 82], TO_UP], [[219, 216, 212], [240, 502], TO_DOWN]]) {
+    const r = refinePt({body}, pt, dir);
+    assert.strictEqual(r.ok, false, `${body}`);
+    assert.deepStrictEqual(r.pt, pt);
+  }
+  const r = refinePt({bg: [205, 172, 148]}, [240, 502], TO_DOWN);               // пол цвета стоп (дерево ≈ кожа)
+  assert.strictEqual(r.ok, false);
+  assert.deepStrictEqual(r.pt, [240, 502]);
+});
+
+test('refinePoint: never moves farther than the search band; profile outside pix → unchanged, ok false', () => {
+  const R = 18;                                                              // полоса ±0.018 · корпус 1000 px
+  for (const y of [40, 60, 70, 110, 120, 140]) {
+    const r = refinePt({}, [240, y], TO_UP);
+    assert.ok(Math.abs(r.pt[1] - y) <= R + 1e-9, `y ${y} → ${r.pt[1]}`);
+    if (Math.abs(y - 90) > R) assert.strictEqual(r.ok, false, `y ${y}: края в полосе нет`);
+  }
+  const r = refinePt({}, [240, 80], TO_UP, [200, 60, 80, 60]);                  // pix не вмещает фон за полосой
+  assert.strictEqual(r.ok, false);
+  assert.deepStrictEqual(r.pt, [240, 80]);
+});
+
+test('pointBox: the small area around the point holds the whole profile — same result as on the whole photo', () => {
+  for (const [o, pt, dir] of [[{}, [240, 80], TO_UP], [{bg: [150, 148, 145]}, [240, 502], TO_DOWN], [{cloth: {c: [45, 35, 30], x0: -1e4, y0: -1e4, y1: 140}}, [240, 100], TO_UP]]) {   // без шума: шум сцены зависит от порядка пикселей
+    const a = refinePt(o, pt, dir), b = refinePt(o, pt, dir, 'box');
+    assert.strictEqual(b.ok, a.ok); assert.ok(Math.abs(a.pt[1] - b.pt[1]) < 1e-9, `${a.pt} ≠ ${b.pt}`);
+  }
+  const b = js(`PhotosZones.pointBox([240, 80], ${J(KP)}, 480, 600)`);
+  assert.ok(b.w <= 140 && b.h <= 140, J(b));                                // не весь снимок
+  const c = js(`PhotosZones.pointBox([5, 590], ${J(KP)}, 480, 600)`);        // у края снимка — обрезана им
+  assert.ok(c.x === 0 && c.y + c.h === 600 && Number.isInteger(c.w) && Number.isInteger(c.y), J(c));
+});
+
 // ── замеры, матрица вырезки, упрощение контура ──
 const dense = (poly, step = 4) => {                                         // замкнутый многоугольник → точки {x, y, ok} с шагом ≈ step
   const out = [];

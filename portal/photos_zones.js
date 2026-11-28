@@ -145,39 +145,36 @@
     return out;
   }
 
+  /** Полоса поиска края по корпусу kp: K отсчётов в каждую сторону (шаг DT), R = K·DT px, M — полуокно гаусса, E — запас отсчётов
+   *  за полосой (сглаживание, перепад), ext = (K + E)·DT. */
+  function bandOf(kp) {
+    const K = Math.round(SEARCH * torsoOf(kp) / DT), M = Math.ceil(3 * SIGMA / DT), E = Math.max(M + 1, Math.ceil(SIDE[1] / DT));
+    return {K, R: K * DT, M, E, ext: (K + E) * DT};
+  }
+
   /**
-   * Уточнение края по снимку: для каждой точки контура poly ([x, y], px снимка) — профиль цвета вдоль нормали наружу
-   * (нормаль — к касательной по точкам ±3) в полосе ±SEARCH·корпус (шаг 0.5 px, билинейно, среднее трёх линий ±1 px вдоль края,
-   * сглаживание гауссом σ 1.5 px);
-   * каждый отсчёт — «тело» или «фон»: ближе по признаку цвета (feat: цветность весит больше яркости) к цвету тела (медиана начала
-   * полосы и ещё R глубже) или фона (медиана BG_W px за полосой; не влезло в pix — медиана соседей ±BG_NB); край — первый изнутри
-   * переход тело → фон, после которого фон держится дольше RUN px внутри полосы (серая тень вплотную к телу, рама двери — фон; линия
-   * на коже — тело); положение — по RGB: доля тела α = ½ (проекция на «тело − фон»; ось серого — с весом по доле оттенка: 0 при ≥ 0.15, полный при ≤ 0.05)
-   * в ±XW px от перехода; уверенность — тело и фон различимы (≥ SEP) и перепад среднего цвета в 4–8 px
-   * по обе стороны края ≥ CONTRAST_MIN.
-   * pix = {x0, y0, w, h, data: RGBA} — прямоугольник снимка. → [{x, y, ok}]: ok true — край найден;
-   * false — тело и фон неразличимы, перехода нет (или он у конца полосы) или перепад слабый (точка как была) либо выброс против соседей (точка — по медиане соседей
-   * от сглаженного контура, без ступенек маски; уверенных соседей в окне ±3, кроме самой точки, — не меньше 4 из 6: ещё fix true —
-   * замер по ней можно);
-   * null — полоса не помещается в pix (точка как была).
+   * Поиск края у одной точки — общий для контура (refineContour) и макушки с подошвами (refinePoint). pix = {x0, y0, w, h, data: RGBA},
+   * полоса ±SEARCH·корпус kp. → null (корпус мал, pix пуст) или {R, refs, edge}:
+   * refs(p, nx, ny) — цвет тела body (медиана начала полосы и ещё R глубже, против нормали n) и фона back (медиана BG_W px за полосой;
+   * не влезло в pix — null); полоса с запасом не помещается в pix — null.
+   * edge(p, nx, ny, body, back) — профиль цвета вдоль нормали наружу (шаг 0.5 px, билинейно, среднее трёх линий ±1 px вдоль края,
+   * сглаживание гауссом σ 1.5 px); каждый отсчёт — «тело» или «фон»: ближе по признаку цвета (feat: цветность весит больше яркости) к
+   * body или back; край — первый изнутри переход тело → фон, после которого фон держится дольше RUN px внутри полосы (серая тень
+   * вплотную к телу, рама двери — фон; линия на коже — тело); положение — по RGB: доля тела α = ½ (проекция на «тело − фон»; ось
+   * серого — с весом по доле оттенка: 0 при ≥ 0.15, полный при ≤ 0.05) в ±XW px от перехода; уверенность ok — тело и фон различимы
+   * (≥ SEP), переход есть (не у конца полосы) и перепад среднего цвета в 4–8 px по обе стороны края ≥ CONTRAST_MIN.
+   * → {t — сдвиг края вдоль нормали, |t| ≤ R; ok}.
    */
-  function refineContour(pix, poly, kp) {
-    const n = poly.length, out = poly.map(p => ({x: p[0], y: p[1], ok: null}));
-    const K = Math.round(SEARCH * torsoOf(kp) / DT), R = K * DT;      // полоса t ∈ [−R, R], отсчёты k = 0…2K
-    if (n < 3 || K < 3 || !(pix.w >= 2 && pix.h >= 2)) return out;
-    const sg = SIGMA / DT, M = Math.ceil(3 * sg), ker = new Float64Array(2 * M + 1);
+  function edgeKit(pix, kp) {
+    const {K, R, M, E, ext} = bandOf(kp);
+    if (K < 3 || !(pix && pix.w >= 2 && pix.h >= 2)) return null;
+    const sg = SIGMA / DT, ker = new Float64Array(2 * M + 1);
     let ks = 0;
     for (let i = -M; i <= M; i++) ks += ker[i + M] = Math.exp(-i * i / (2 * sg * sg));
     for (let i = 0; i < ker.length; i++) ker[i] /= ks;
-    const E = Math.max(M + 1, Math.ceil(SIDE[1] / DT)), NS = 2 * (K + E) + 1, ext = (K + E) * DT;  // запас: сглаживание, производная, перепад
-    const NB = Math.ceil(BG_W / DT);                                  // отсчётов фона за полосой
+    const NS = 2 * (K + E) + 1, NB = Math.ceil(BG_W / DT);            // отсчётов профиля; фона за полосой
     const raw = new Float64Array(3 * NS), sm = new Float64Array(3 * NS), cls = new Int8Array(2 * K + 1);
     const buf = [0, 1, 2].map(() => new Float64Array(Math.max(E + K, NB)));
-    const T = new Float64Array(n), NX = new Float64Array(n), NY = new Float64Array(n), st = new Int8Array(n);  // st: 0 вне, 1 край, 2 неуверенно
-    const BODY = new Float64Array(3 * n), BACK = new Float64Array(3 * n), hasB = new Uint8Array(n), use = new Uint8Array(n);
-    let area = 0;                                                     // знак площади → куда «наружу»
-    for (let i = 0; i < n; i++) { const a = poly[i], b = poly[(i + 1) % n]; area += a[0] * b[1] - b[0] * a[1]; }
-    const sgn = area >= 0 ? 1 : -1, tn = Math.min(TAN, (n - 1) >> 1);
     const {x0, y0, w, h, data} = pix;
     const fits = (x, y) => x >= x0 + 0.5 && x <= x0 + w - 0.5 && y >= y0 + 0.5 && y <= y0 + h - 0.5;  // центры пикселей
     const at = (px, py, o, c) => {                                    // цвет в точке (билинейно, у края pix — по краю), канал c в o[c]
@@ -186,42 +183,19 @@
       for (let k = 0; k < 3; k++) o[k][c] = (data[q + k] * (1 - fx) + data[q + 4 + k] * fx) * (1 - fy) + (data[q2 + k] * (1 - fx) + data[q2 + 4 + k] * fx) * fy;
     };
     const medOf = (arr, m) => arr.slice(0, m).sort()[m >> 1];
-    // 1) нормали, цвет тела (медиана: начало полосы и ещё R глубже) и цвет фона (медиана: BG_W px за полосой)
-    for (let i = 0; i < n; i++) {
-      const p = poly[i], a = poly[(i + n - tn) % n], b = poly[(i + tn) % n];
-      const tx = b[0] - a[0], ty = b[1] - a[1], tl = Math.hypot(tx, ty);
-      if (!tl) continue;
-      const nx = sgn * ty / tl, ny = -sgn * tx / tl;
-      if (!fits(p[0] - ext * nx, p[1] - ext * ny) || !fits(p[0] + ext * nx, p[1] + ext * ny)) continue;
-      NX[i] = nx; NY[i] = ny; use[i] = 1;
-      for (let d = 0; d < E + K; d++) { const t = -ext - K * DT + d * DT; at(p[0] + t * nx, p[1] + t * ny, buf, d); }
-      for (let c = 0; c < 3; c++) BODY[i * 3 + c] = medOf(buf[c], E + K);
-      const tf = ext + NB * DT;
-      if (fits(p[0] + tf * nx, p[1] + tf * ny)) {
-        for (let d = 0; d < NB; d++) { const t = ext + (d + 1) * DT; at(p[0] + t * nx, p[1] + t * ny, buf, d); }
-        for (let c = 0; c < 3; c++) BACK[i * 3 + c] = medOf(buf[c], NB);
-        hasB[i] = 1;
-      }
-    }
-    // фон за кадром или за pix — медиана фона соседей по контуру (±BG_NB точек)
-    const BK = new Float64Array(3 * n), okB = new Uint8Array(n), tmp = [[], [], []];
-    for (let i = 0; i < n; i++) {
-      if (!use[i]) continue;
-      if (hasB[i]) { for (let c = 0; c < 3; c++) BK[i * 3 + c] = BACK[i * 3 + c]; okB[i] = 1; continue; }
-      tmp[0].length = tmp[1].length = tmp[2].length = 0;
-      for (let j = -BG_NB; j <= BG_NB; j++) { const q = (i + j + n) % n; if (hasB[q]) for (let c = 0; c < 3; c++) tmp[c].push(BACK[q * 3 + c]); }
-      if (!tmp[0].length) continue;
-      for (let c = 0; c < 3; c++) BK[i * 3 + c] = tmp[c].sort((x, y) => x - y)[tmp[c].length >> 1];
-      okB[i] = 1;
-    }
-    // 2) профиль полосы: каждый отсчёт — «тело» или «фон» по цвету (цветность весит больше яркости); край — первый изнутри переход
-    // тело → фон, после которого фон держится дольше RUN px внутри полосы; положение — по RGB (ниже)
     const lo = Math.ceil(SIDE[0] / DT), hi = Math.floor(SIDE[1] / DT), run = Math.ceil(RUN / DT), xw = Math.round(XW / DT);
-    for (let i = 0; i < n; i++) {
-      if (!use[i]) continue;
-      const p = poly[i], nx = NX[i], ny = NY[i];
-      if (!okB[i]) { out[i].ok = false; st[i] = 2; continue; }
-      const fb = feat(BODY[i * 3], BODY[i * 3 + 1], BODY[i * 3 + 2]), fg = feat(BK[i * 3], BK[i * 3 + 1], BK[i * 3 + 2]);
+
+    function refs(p, nx, ny) {
+      if (!fits(p[0] - ext * nx, p[1] - ext * ny) || !fits(p[0] + ext * nx, p[1] + ext * ny)) return null;
+      for (let d = 0; d < E + K; d++) { const t = -ext - K * DT + d * DT; at(p[0] + t * nx, p[1] + t * ny, buf, d); }
+      const body = [0, 1, 2].map(c => medOf(buf[c], E + K)), tf = ext + NB * DT;
+      if (!fits(p[0] + tf * nx, p[1] + tf * ny)) return {body, back: null};
+      for (let d = 0; d < NB; d++) { const t = ext + (d + 1) * DT; at(p[0] + t * nx, p[1] + t * ny, buf, d); }
+      return {body, back: [0, 1, 2].map(c => medOf(buf[c], NB))};
+    }
+
+    function edge(p, nx, ny, body, back) {
+      const fb = feat(body[0], body[1], body[2]), fg = feat(back[0], back[1], back[2]);
       raw.fill(0);
       for (const o of ACROSS) for (let s = 0; s < NS; s++) {          // цвет вдоль нормали, билинейно; среднее по линиям ±ACROSS px вдоль края
         const t = (s - K - E) * DT, u = p[0] + t * nx - o * ny - x0 - 0.5, v = p[1] + t * ny + o * nx - y0 - 0.5;
@@ -253,7 +227,7 @@
       // α = ½ — ближайшее к переходу в ±XW px (нет — сам переход). Уточнение пиком |d/dt RGB| снято: ни в одной сцене не помогало
       let t = 0;
       if (kc > 0) {
-        const br = BK[i * 3], bgc = BK[i * 3 + 1], bb = BK[i * 3 + 2], vr = BODY[i * 3] - br, vg = BODY[i * 3 + 1] - bgc, vb = BODY[i * 3 + 2] - bb;
+        const br = back[0], bgc = back[1], bb = back[2], vr = body[0] - br, vg = body[1] - bgc, vb = body[2] - bb;
         const vm = (vr + vg + vb) / 3, hs = Math.sqrt(((vr - vm) ** 2 + (vg - vm) ** 2 + (vb - vm) ** 2) / (vr * vr + vg * vg + vb * vb || 1));
         const grey = 3 * Math.max(0, Math.min(1, (HUE[1] - hs) / (HUE[1] - HUE[0])));   // вес оси серого: 0 — только оттенок, 3 — полный RGB
         const ip = (a0, a1, a2) => { const m = (a0 + a1 + a2) / 3; return (a0 - m) * (vr - vm) + (a1 - m) * (vg - vm) + (a2 - m) * (vb - vm) + grey * m * vm; };
@@ -274,9 +248,60 @@
         const sa = Math.min(NS - 1, s0 + j) * 3, sb = Math.max(0, s0 - j) * 3;
         dr += raw[sa] - raw[sb]; dg += raw[sa + 1] - raw[sb + 1]; db += raw[sa + 2] - raw[sb + 2]; cnt++;
       }
-      st[i] = kc > 0 && fdist(fb, fg) >= SEP && Math.hypot(dr, dg, db) / cnt >= CONTRAST_MIN ? 1 : 2;
-      T[i] = t;
-      if (st[i] === 1) { out[i].x = p[0] + t * nx; out[i].y = p[1] + t * ny; out[i].ok = true; } else out[i].ok = false;
+      return {t, ok: kc > 0 && fdist(fb, fg) >= SEP && Math.hypot(dr, dg, db) / cnt >= CONTRAST_MIN};
+    }
+
+    return {R, refs, edge};
+  }
+
+  /**
+   * Уточнение края по снимку: для каждой точки контура poly ([x, y], px снимка) — поиск края у точки (edgeKit) вдоль нормали наружу
+   * (нормаль — к касательной по точкам ±3) в полосе ±SEARCH·корпус; цвет фона, не влезший в pix, — медиана фона соседей ±BG_NB.
+   * pix = {x0, y0, w, h, data: RGBA} — прямоугольник снимка. → [{x, y, ok}]: ok true — край найден;
+   * false — тело и фон неразличимы, перехода нет (или он у конца полосы) или перепад слабый (точка как была) либо выброс против соседей (точка — по медиане соседей
+   * от сглаженного контура, без ступенек маски; уверенных соседей в окне ±3, кроме самой точки, — не меньше 4 из 6: ещё fix true —
+   * замер по ней можно);
+   * null — полоса не помещается в pix (точка как была).
+   */
+  function refineContour(pix, poly, kp) {
+    const n = poly.length, out = poly.map(p => ({x: p[0], y: p[1], ok: null})), kit = n >= 3 ? edgeKit(pix, kp) : null;
+    if (!kit) return out;
+    const T = new Float64Array(n), NX = new Float64Array(n), NY = new Float64Array(n), st = new Int8Array(n);  // st: 0 вне, 1 край, 2 неуверенно
+    const BODY = new Float64Array(3 * n), BACK = new Float64Array(3 * n), hasB = new Uint8Array(n), use = new Uint8Array(n);
+    let area = 0;                                                     // знак площади → куда «наружу»
+    for (let i = 0; i < n; i++) { const a = poly[i], b = poly[(i + 1) % n]; area += a[0] * b[1] - b[0] * a[1]; }
+    const sgn = area >= 0 ? 1 : -1, tn = Math.min(TAN, (n - 1) >> 1);
+    // 1) нормали, цвет тела и цвет фона
+    for (let i = 0; i < n; i++) {
+      const p = poly[i], a = poly[(i + n - tn) % n], b = poly[(i + tn) % n];
+      const tx = b[0] - a[0], ty = b[1] - a[1], tl = Math.hypot(tx, ty);
+      if (!tl) continue;
+      const nx = sgn * ty / tl, ny = -sgn * tx / tl, r = kit.refs(p, nx, ny);
+      if (!r) continue;
+      NX[i] = nx; NY[i] = ny; use[i] = 1;
+      for (let c = 0; c < 3; c++) BODY[i * 3 + c] = r.body[c];
+      if (r.back) { for (let c = 0; c < 3; c++) BACK[i * 3 + c] = r.back[c]; hasB[i] = 1; }
+    }
+    // фон за кадром или за pix — медиана фона соседей по контуру (±BG_NB точек)
+    const BK = new Float64Array(3 * n), okB = new Uint8Array(n), tmp = [[], [], []];
+    for (let i = 0; i < n; i++) {
+      if (!use[i]) continue;
+      if (hasB[i]) { for (let c = 0; c < 3; c++) BK[i * 3 + c] = BACK[i * 3 + c]; okB[i] = 1; continue; }
+      tmp[0].length = tmp[1].length = tmp[2].length = 0;
+      for (let j = -BG_NB; j <= BG_NB; j++) { const q = (i + j + n) % n; if (hasB[q]) for (let c = 0; c < 3; c++) tmp[c].push(BACK[q * 3 + c]); }
+      if (!tmp[0].length) continue;
+      for (let c = 0; c < 3; c++) BK[i * 3 + c] = tmp[c].sort((x, y) => x - y)[tmp[c].length >> 1];
+      okB[i] = 1;
+    }
+    // 2) край у каждой точки
+    for (let i = 0; i < n; i++) {
+      if (!use[i]) continue;
+      const p = poly[i], nx = NX[i], ny = NY[i];
+      if (!okB[i]) { out[i].ok = false; st[i] = 2; continue; }
+      const e = kit.edge(p, nx, ny, [BODY[i * 3], BODY[i * 3 + 1], BODY[i * 3 + 2]], [BK[i * 3], BK[i * 3 + 1], BK[i * 3 + 2]]);
+      st[i] = e.ok ? 1 : 2;
+      T[i] = e.t;
+      if (e.ok) { out[i].x = p[0] + e.t * nx; out[i].y = p[1] + e.t * ny; out[i].ok = true; } else out[i].ok = false;
     }
     // выбросы: край e_i — вдоль нормали от сглаженного контура p̄_i (среднее точек ±3), чтобы ступеньки маски не были «выбросами»;
     // e_i против скользящей медианы уверенных соседей > 3·MAD + 2 px → неуверенно, на p̄_i + медиана
@@ -306,6 +331,32 @@
       if (cnt[i] - 1 > hw) out[i].fix = true;                         // уверенных соседей (без самой точки) — больше половины из 2·hw: по замене можно мерить
     }
     return out;
+  }
+
+  /**
+   * Макушка (dir [0, −1]: тело ниже, фон выше) или подошвы (dir [0, 1]: тело выше, фон — пол) по краю снимка — тем же поиском, что
+   * refineContour (edgeKit), вдоль dir от точки силуэта pt ([x, y], px снимка): цвет тела — медиана из головы (волос) или стоп чуть
+   * глубже полосы, фона — за полосой. → {pt, ok}: ok false — тело и фон не различить, края в полосе нет, перепад слабый или профиль
+   * не помещается в pix: точка как была. Сдвиг — вдоль dir и не дальше полосы (±SEARCH·корпус).
+   */
+  function refinePoint(pix, pt, dir, kp) {
+    const no = {pt: pt ? [pt[0], pt[1]] : null, ok: false}, kit = pt && dir ? edgeKit(pix, kp) : null;
+    if (!kit) return no;
+    const r = kit.refs(pt, dir[0], dir[1]);
+    if (!r || !r.back) return no;
+    const e = kit.edge(pt, dir[0], dir[1], r.body, r.back);
+    return e.ok ? {pt: [pt[0] + e.t * dir[0], pt[1] + e.t * dir[1]], ok: true} : no;
+  }
+
+  /** Прямоугольник снимка W×H (целые px) вокруг pt, где refinePoint берёт всё (полоса, цвет тела глубже, фон за ней): квадрат ±(ext + max(R, BG_W) + 2),
+   *  обрезанный кадром; корпуса нет или пусто → null. */
+  function pointBox(pt, kp, W, H) {
+    const {K, R, ext} = bandOf(kp);
+    if (!(K >= 3) || !pt) return null;
+    const d = ext + Math.max(R, BG_W) + 2;
+    const x0 = Math.max(0, Math.floor(pt[0] - d)), y0 = Math.max(0, Math.floor(pt[1] - d));
+    const x1 = Math.min(W, Math.ceil(pt[0] + d)), y1 = Math.min(H, Math.ceil(pt[1] + d));
+    return x1 > x0 && y1 > y0 ? {x: x0, y: y0, w: x1 - x0, h: y1 - y0} : null;
   }
 
   // полосы замера: плечи — доли корпуса вниз от линии плеч (дельты; ниже руки расходятся — ширина там про руки, не про плечи),
@@ -639,6 +690,6 @@
     return s + "</svg>";
   }
 
-  root.PhotosZones = {ZONES_VERSION, ZONES, CONTRAST_MIN, SEARCH, STEP, zonesFor, kind, frame, roi, stepOf, maskContour, refineContour, measure, cropMatrix, simplify, contourInCrop,
+  root.PhotosZones = {ZONES_VERSION, ZONES, CONTRAST_MIN, SEARCH, STEP, zonesFor, kind, frame, roi, stepOf, maskContour, refineContour, refinePoint, pointBox, measure, cropMatrix, simplify, contourInCrop,
     NOISE_FLOOR, LINES, series, noise, parseHeight, fmtChange, chartSvg};
 })(globalThis);
