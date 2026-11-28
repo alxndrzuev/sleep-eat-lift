@@ -11,12 +11,14 @@ const pfs = require('../photosfs');
 const {source} = require('./_portal');
 
 /** Поддельный canvas: drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh) запоминает сдвиг, getImageData — пиксели img.paint(x, y) со сдвигом. */
-function fakeCanvas(log) {
+function fakeCanvas(log, made) {
   const c = {width: 0, height: 0};
+  made.push(c);
   let src = null, ox = 0, oy = 0;
   const ctx = {
     fillRect() {}, setTransform() {},
     drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh) {
+      if (img.bad) throw new Error('снимок не рисуется');
       assert.ok(sw === dw && sh === dh && !dx && !dy, 'вырезка — без масштаба');
       src = img; ox = sx; oy = sy;
     },
@@ -35,18 +37,18 @@ function fakeCanvas(log) {
 }
 
 function page() {
-  const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'health-photo-')), 'photos'), reads = [];
+  const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'health-photo-')), 'photos'), reads = [], canvases = [];
   fs.mkdirSync(root);
   const call = f => async (...a) => { try { return f(root, ...a); } catch (e) { throw Object.assign(new Error(e.message), {code: e.code}); } };
   const health = {photos: {list: call(pfs.list), read: call(pfs.read), write: call(pfs.write), mkdir: call(pfs.mkdir),
                            remove: call(pfs.remove), exists: call(pfs.exists)}};
-  const document = {currentScript: null, createElement: tag => tag === 'canvas' ? fakeCanvas(reads) : ({}),
+  const document = {currentScript: null, createElement: tag => tag === 'canvas' ? fakeCanvas(reads, canvases) : ({}),
                     head: {appendChild: s => setTimeout(() => s.onerror())}};
   const ctx = vm.createContext({health, document, File, Blob, TextEncoder, Uint8Array, Uint8ClampedArray, ArrayBuffer, DOMException, crypto, console,
                                 setTimeout, createImageBitmap: async () => { throw new Error('не удалось разобрать снимок'); }});
   ctx.window = ctx;
   for (const f of ['photos_core.js', 'photos_zones.js', 'photos_fs.js', 'photos_app.js']) vm.runInContext(source(f), ctx, {filename: f});
-  return {root, dir: ctx.PhotosFs.root(), app: ctx.PhotosApp, Z: ctx.PhotosZones, reads};
+  return {root, dir: ctx.PhotosFs.root(), app: ctx.PhotosApp, Z: ctx.PhotosZones, reads, canvases};
 }
 const plain = x => JSON.parse(JSON.stringify(x));
 
@@ -134,4 +136,35 @@ test('zoneRecord: crop and contour for measured and «край» zones, only the
   assert.deepStrictEqual(cut.zones.shoulders, {meas: {v: null, why: 'обрезано'}});
   assert.deepStrictEqual(cut.crops, []);
   assert.deepStrictEqual(cut.none, ['shoulders']);
+});
+
+test('zoneContours: no mask or empty contour → «край» (crop still made), no frame → «обрезано»', async () => {
+  const {app, reads} = page();
+  for (const mask of [null, {w: 125, h: 250, data: new Float32Array(125 * 250)}]) {
+    const z = app.zoneContours(IMG, KP, mask, 'front').shoulders;
+    assert.deepStrictEqual([z.meas.why, z.measMask.why, z.pts], ['край', 'край', null]);
+    assert.ok(z.roi);
+  }
+  assert.strictEqual(reads.length, 0);                               // без контура пиксели не читаются
+  const noFrame = app.zoneContours(IMG, Object.assign({}, KP, {j: {}}), coarseMask(8), 'front').shoulders;
+  assert.strictEqual(noFrame.meas.why, 'обрезано');
+});
+
+test('zoneRecord: «край» without contour points → crop with an empty contour', async () => {
+  const {app} = page();
+  const rec = plain(app.zoneRecord(KP, app.zoneContours(IMG, KP, null, 'front'), 1.1));
+  assert.deepStrictEqual(rec.crops.map(c => c.id), ['shoulders']);
+  assert.deepStrictEqual(rec.zones.shoulders.contour, []);
+  assert.deepStrictEqual(rec.zones.shoulders.meas, {v: null, why: 'край'});
+  assert.deepStrictEqual(rec.none, []);
+});
+
+test('renderZone: canvas released even when drawing fails', async () => {
+  const {app, canvases} = page();
+  const bad = {width: 10, height: 10, bad: true};
+  const c0 = canvases.length;
+  await assert.rejects(app.renderZone(bad, [1, 0, 0, 1, 0, 0], 50, 40));
+  const c = canvases[c0];
+  assert.ok(c, 'canvas создан');
+  assert.strictEqual(c.width, 0, 'canvas освобождён');
 });

@@ -120,6 +120,7 @@
    * Край и замеры зон позы по снимку в полном разрешении: контур маски — один на снимок, уточняется отдельно в каждой зоне
    * по пикселям только её прямоугольника (getImageData всего 24-Мп снимка — ~100 МБ). → {[id]: {pts, roi, meas, measMask}}
    * (замеры — px снимка; measMask — тот же замер по неуточнённому контуру, для проверочного набора); у позы нет зон → null.
+   * Нет рамки зоны → «обрезано»; нет маски или её контура → «край» (pts null).
    */
   function zoneContours(img, kp, mask, pose) {
     const Z = Zn(), ids = Z && kp ? Z.zonesFor(pose) : [];
@@ -127,7 +128,8 @@
     const W = img.width, H = img.height, poly = mask ? Z.maskContour(mask, W, H, Z.stepOf(kp)) : [], out = {};
     for (const id of ids) {
       const r = Z.roi(id, kp, W, H);
-      if (!r || poly.length < 3) { out[id] = {pts: null, roi: r, meas: {v: null, why: "обрезано"}, measMask: {v: null, why: "обрезано"}}; continue; }
+      if (!r) { out[id] = {pts: null, roi: r, meas: {v: null, why: "обрезано"}, measMask: {v: null, why: "обрезано"}}; continue; }
+      if (poly.length < 3) { out[id] = {pts: null, roi: r, meas: {v: null, why: "край"}, measMask: {v: null, why: "край"}}; continue; }   // края нет, рамка есть — вырезка будет
       const x0 = Math.floor(r.x), y0 = Math.floor(r.y), w = Math.min(W, Math.ceil(r.x + r.w)) - x0, h = Math.min(H, Math.ceil(r.y + r.h)) - y0;
       const c = canvas(w, h), ctx = c.getContext("2d", {willReadFrequently: true});
       let data;
@@ -143,15 +145,16 @@
   /**
    * Запись зон снимка для индекса по итогам zoneContours и масштабу s (alignAll): {zones: {v, s, [id]: {w, h, m, contour, meas}},
    * crops: [{id, m, w, h}] — что нарисовать, none: [id] — вырезки нет (зона обрезана или нет рамки; у такой зоны в индексе — только meas).
+   * Нет точек контура (маски не было) — вырезка с пустым контуром.
    */
   function zoneRecord(kp, zc, s) {
     const Z = Zn(), zones = {v: Z.ZONES_VERSION, s}, crops = [], none = [];
     const r = (x, d) => Math.round(x * 10 ** d) / 10 ** d;
     for (const [id, z] of Object.entries(zc)) {
       const meas = {v: Number.isFinite(z.meas.v) ? r(z.meas.v, 2) : null, why: z.meas.why}, raw = Z.cropMatrix(id, kp, s);
-      if (meas.why === "обрезано" || !raw || !z.pts) { zones[id] = {meas}; none.push(id); continue; }
+      if (meas.why === "обрезано" || !raw) { zones[id] = {meas}; none.push(id); continue; }
       const {w, h} = Z.ZONES[Z.kind(id)], m = raw.map((x, i) => r(x, i < 4 ? 6 : 2));
-      zones[id] = {w, h, m, contour: Z.contourInCrop(z.pts, m, w, h), meas};
+      zones[id] = {w, h, m, contour: z.pts ? Z.contourInCrop(z.pts, m, w, h) : [], meas};
       crops.push({id, m, w, h});
     }
     return {zones, crops, none};
@@ -159,12 +162,15 @@
 
   /** Вырезка зоны w×h по матрице m (cropMatrix: снимок → вырезка) → JPEG, поле — FRAME.BG. */
   async function renderZone(img, m, w, h, quality = 0.9) {
-    const c = canvas(w, h), ctx = c.getContext("2d");
-    ctx.fillStyle = C.FRAME.BG; ctx.fillRect(0, 0, w, h);
-    ctx.imageSmoothingQuality = "high";
-    ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
-    ctx.drawImage(img, 0, 0);
-    try { return await toBlob(c, quality); } finally { release(c); }
+    const c = canvas(w, h);
+    try {
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = C.FRAME.BG; ctx.fillRect(0, 0, w, h);
+      ctx.imageSmoothingQuality = "high";
+      ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+      ctx.drawImage(img, 0, 0);
+      return await toBlob(c, quality);
+    } finally { release(c); }
   }
 
   /** Удалить вырезки зон снимка (по зонам его позы), кроме keep; только те, что есть (иначе приложение пишет в журнал «нет файла»). */
@@ -385,7 +391,10 @@
           await removeFile(dir, `aligned/${e.name}.jpg`);
           await removeZoneCrops(dir, e.name, e.pose);
           await writeFile(dir, `thumbs/${e.name}.jpg`, thumb);
-        } else e.ok = true;
+        } else {
+          e.ok = true;
+          if (!e.zc) await removeZoneCrops(dir, e.name, e.pose).catch(() => {});   // зон нет (сбой, поза без зон) — прежние вырезки не оставлять
+        }
         index.photos[e.name] = {date: e.date, pose: e.pose, original: e.original || (old && old.original), kp, by: null, feet_cut: false, v,
                                 sha, shot: shot ? shot.getTime() : null};
         if (e.upload && old && old.original && old.original !== e.original) await removeFile(dir, old.original);
@@ -413,13 +422,17 @@
             for (const c of rec.crops) await writeFile(dir, `zones/${e.name}_${c.id}.jpg`, await renderZone(d.img, c.m, c.w, c.h));
             await removeZoneCrops(dir, e.name, e.pose, rec.crops.map(c => c.id));
             p.zones = rec.zones;
-          } catch (err) { delete p.zones; zoneFail(e, err); await removeZoneCrops(dir, e.name, e.pose); }
+          } catch (err) {
+            delete p.zones; zoneFail(e, err);
+            try { await removeZoneCrops(dir, e.name, e.pose); } catch (_) { /* уборка не должна сбросить снимок */ }
+          }
           ms.zones += Date.now() - t;
         }
       } catch (err) {
         p.kp = null;     // без выровненной версии — страница покажет view
         delete p.zones;
         failed.push({name: e.name, error: String(err && err.message || err)});
+        try { await removeZoneCrops(dir, e.name, e.pose); } catch (_) { /* прежняя ошибка важнее */ }
       } finally { e.zc = null; if (d) release(d.img); }
     }
     // масштаб нынешней подгонки — всем снимкам с точками (старые вырезки не перерисовываются, замеры переводятся по sfit)
