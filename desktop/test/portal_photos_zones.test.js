@@ -198,6 +198,16 @@ test('refineContour: shadow strip 15 px outside the body → edge stays on the b
   assert.ok(ok.every(p => truth(o, p) <= 0.5), 'край ушёл на тень');
 });
 
+test('refineContour: door-frame line just outside a low-contrast body edge (stronger than it) → edge stays on the body', () => {
+  // тело светлое (перепад с фоном ~45), за правым краем x 370 — длинная серая линия рамы x 378…382 (перепад ~80)
+  const o = {body: [215, 195, 180], bar: {c: [175, 175, 170], x0: 378, x1: 382, y0: 200, y1: 400}};
+  const {out} = refine(o);
+  const ok = out.filter(p => p.ok === true);
+  assert.ok(ok.length >= 0.9 * out.length, `уверенных ${ok.length} из ${out.length}`);
+  const bad = ok.filter(p => truth(o, p) > 1);
+  assert.strictEqual(bad.length, 0, `на раме: ${bad.slice(0, 3).map(p => p.x.toFixed(1) + ',' + p.y.toFixed(1)).join(' ')}`);
+});
+
 test('refineContour: body colour ≈ background (contrast < CONTRAST_MIN) → ok false', () => {
   // перепад «тело ↔ фон» 4.7 и 9 единиц RGB < 12 (в 4–8 px от размытого σ 3 края видно ~0.9 перепада); в других тестах — 85.6
   for (const body of [[228, 224, 218], [219, 216, 212]]) {
@@ -207,20 +217,21 @@ test('refineContour: body colour ≈ background (contrast < CONTRAST_MIN) → ok
   }
 });
 
-test('refineContour: one spike (door frame at 10 px) → outlier marked, replaced by neighbours', () => {
-  const o = {bar: {c: [90, 70, 50], x0: 378, x1: 382, y0: 297, y1: 303}};   // правый край тела x = 370 на y = 300
+test('refineContour: one spike (body-coloured, 12 px out, 12 px tall — a finger) → outlier marked, replaced by neighbours', () => {
+  const o = {bar: {c: [205, 170, 150], x0: 370, x1: 382, y0: 294, y1: 306}};   // правый край тела x = 370 на y = 300; выступ цвета тела до x 382
   const {poly, out} = refine(o);
   const hit = (p, i) => Math.abs(poly[i][1] - 300) < 4 && poly[i][0] > 300;  // профили, задевающие косяк
   assert.ok(out.filter(hit).length >= 1);
   out.forEach((p, i) => {
     const moved = p.ok === false && (p.x !== poly[i][0] || p.y !== poly[i][1]);   // выброс заменён медианой соседей
-    assert.strictEqual(moved, hit(p, i), `точка ${i} (${poly[i]}): выброс ${moved}`);
+    if (hit(p, i)) assert.ok(moved, `точка ${i} (${poly[i]}): не выброс`);
+    if (moved) assert.ok(Math.abs(poly[i][1] - 300) <= 6 && poly[i][0] > 300, `точка ${i} (${poly[i]}): выброс вне выступа`);
     if (moved) assert.ok(truth(o, p) <= 1, `замена ${p.x},${p.y} не по соседям`);
   });
 });
 
-test('refineContour: coarse mask (16 px cells) + door frame → outliers replaced along the smoothed contour, not the staircase', () => {
-  const o = {cell: 16, bar: {c: [90, 70, 50], x0: 378, x1: 382, y0: 297, y1: 303}};
+test('refineContour: coarse mask (16 px cells) + body-coloured spike → outliers replaced along the smoothed contour, not the staircase', () => {
+  const o = {cell: 16, bar: {c: [205, 170, 150], x0: 370, x1: 382, y0: 294, y1: 306}};
   const {poly, out} = refine(o);
   const moved = out.filter((p, i) => p.ok === false && (p.x !== poly[i][0] || p.y !== poly[i][1]));
   assert.ok(moved.length >= 1, 'косяк не помечен');
@@ -231,7 +242,7 @@ test('refineContour: coarse mask (16 px cells) + door frame → outliers replace
 });
 
 test('refineContour: outlier replaced from a majority of confident neighbours → fix true; weak contrast → no fix', () => {
-  const o = {cell: 16, bar: {c: [90, 70, 50], x0: 378, x1: 382, y0: 297, y1: 303}};
+  const o = {cell: 16, bar: {c: [205, 170, 150], x0: 370, x1: 382, y0: 294, y1: 306}};
   const {poly, out} = refine(o);
   const moved = out.filter((p, i) => p.ok === false && (p.x !== poly[i][0] || p.y !== poly[i][1]));
   assert.ok(moved.length >= 1);

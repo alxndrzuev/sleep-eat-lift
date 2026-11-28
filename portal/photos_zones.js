@@ -21,6 +21,7 @@
   const DT = 0.5, SIGMA = 1.5;                                        // шаг профиля вдоль нормали и его сглаживание (гаусс), px снимка
   const MED_WIN = 3;                                                  // полуокно скользящей медианы смещений (окно 7)
   const TAN = 3;                                                      // касательная — по точкам ±3 (на ±1 нормаль ходит по ступенькам маски)
+  const PEAK_MIN = 0.2;                                               // пик перепада в счёт, если он не слабее 20 % сильнейшего в полосе
   const SIDE = [4, 8];                                                // перепад: средний цвет в 4–8 px внутрь и наружу от края
 
   /** Корпус |шея − таз|, px снимка; точек нет → 0. */
@@ -134,7 +135,9 @@
   /**
    * Уточнение края по снимку: для каждой точки контура poly ([x, y], px снимка) — профиль цвета вдоль нормали наружу
    * (нормаль — к касательной по точкам ±3) в полосе ±SEARCH·корпус (шаг 0.5 px, билинейно, сглаживание гауссом σ 1.5 px);
-   * край — пик |d/dt RGB| с уточнением параболой; уверенность — перепад среднего цвета в 4–8 px по обе стороны края ≥ CONTRAST_MIN.
+   * край — первый изнутри пик |d/dt RGB| (не слабее PEAK_MIN от наибольшего), у которого цвет в 4–8 px внутрь ближе к цвету тела
+   * (средний в глубине полосы), чем снаружи, а перепад ≥ CONTRAST_MIN (рама, тень на стене — дальше; такого пика нет — неуверенно),
+   * с уточнением параболой; уверенность — перепад среднего цвета в 4–8 px по обе стороны края ≥ CONTRAST_MIN.
    * pix = {x0, y0, w, h, data: RGBA} — прямоугольник снимка. → [{x, y, ok}]: ok true — край найден;
    * false — слабый перепад или пик у края полосы (точка как была) либо выброс против соседей (точка — по медиане соседей
    * от сглаженного контура, без ступенек маски; уверенных в окне ±3 — не меньше 4: ещё fix true — замер по ней можно);
@@ -175,13 +178,31 @@
         for (let j = -M; j <= M; j++) acc += ker[j + M] * raw[(s + j) * 3 + c];
         sm[s * 3 + c] = acc;
       }
-      let kb = 0;
+      let kmax = 0;
       for (let k = 0; k <= 2 * K; k++) {                              // g(t) = |d/dt RGB|
         const s = k + E;
         const dr = sm[(s + 1) * 3] - sm[(s - 1) * 3], dg = sm[(s + 1) * 3 + 1] - sm[(s - 1) * 3 + 1], db = sm[(s + 1) * 3 + 2] - sm[(s - 1) * 3 + 2];
         g[k] = Math.hypot(dr, dg, db) / (2 * DT);
-        if (g[k] > g[kb]) kb = k;
+        if (g[k] > g[kmax]) kmax = k;
       }
+      // край тела: внутри от него — цвет тела (как в глубине полосы), снаружи — нет, и перепад не меньше CONTRAST_MIN. Рама двери,
+      // тень на стене рядом с телом — дальше от тела, чем его край: берём первый такой пик изнутри, а не сильнейший.
+      let br = 0, bg = 0, bb = 0;
+      for (let s = 0; s < E; s++) { br += raw[s * 3]; bg += raw[s * 3 + 1]; bb += raw[s * 3 + 2]; }
+      br /= E; bg /= E; bb /= E;
+      const lo = Math.ceil(SIDE[0] / DT), hi = Math.floor(SIDE[1] / DT);
+      const sideOf = (s0, sg1) => { let r = 0, gg = 0, b = 0;
+        for (let j = lo; j <= hi; j++) { const q = Math.max(0, Math.min(NS - 1, s0 + sg1 * j)) * 3; r += raw[q]; gg += raw[q + 1]; b += raw[q + 2]; }
+        const c = hi - lo + 1; return [r / c, gg / c, b / c]; };
+      const far = c => Math.hypot(c[0] - br, c[1] - bg, c[2] - bb);
+      let kb = -1;
+      for (let k = 0; k <= 2 * K && kb < 0; k++) {                    // изнутри наружу: первый пик, где тело внутри, а снаружи — нет
+        if ((k > 0 && g[k] < g[k - 1]) || (k < 2 * K && g[k] <= g[k + 1]) || g[k] < PEAK_MIN * g[kmax]) continue;
+        const a = sideOf(k + E, -1), b = sideOf(k + E, 1);
+        if (far(a) < far(b) && Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) >= CONTRAST_MIN) kb = k;
+      }
+      const body = kb >= 0;
+      if (!body) kb = kmax;
       let t = kb * DT - R;
       if (kb > 0 && kb < 2 * K) {                                     // вершина параболы по трём отсчётам
         const den = g[kb - 1] - 2 * g[kb] + g[kb + 1];
@@ -189,12 +210,12 @@
       }
       // перепад: средний цвет (до сглаживания) в 4–8 px внутрь и наружу от найденного края
       let dr = 0, dg = 0, db = 0, cnt = 0;
-      const lo = Math.ceil(SIDE[0] / DT), hi = Math.floor(SIDE[1] / DT), s0 = Math.round(t / DT) + K + E;
+      const s0 = Math.round(t / DT) + K + E;
       for (let j = lo; j <= hi; j++) {
         const sa = Math.min(NS - 1, s0 + j) * 3, sb = Math.max(0, s0 - j) * 3;
         dr += raw[sa] - raw[sb]; dg += raw[sa + 1] - raw[sb + 1]; db += raw[sa + 2] - raw[sb + 2]; cnt++;
       }
-      st[i] = Math.hypot(dr, dg, db) / cnt >= CONTRAST_MIN && Math.abs(t) < R - 2 ? 1 : 2;
+      st[i] = body && Math.hypot(dr, dg, db) / cnt >= CONTRAST_MIN && Math.abs(t) < R - 2 ? 1 : 2;
       T[i] = t;
       if (st[i] === 1) { out[i].x = p[0] + t * nx; out[i].y = p[1] + t * ny; out[i].ok = true; } else out[i].ok = false;
     }
