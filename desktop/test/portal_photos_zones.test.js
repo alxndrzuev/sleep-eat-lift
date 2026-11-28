@@ -128,23 +128,34 @@ function edist(o, x, y) {
   const u = (x - o.cx) / o.a, v = (y - o.cy) / o.b, r = Math.hypot(u, v) || 1e-9;
   return (r - 1) / Math.hypot(u / o.a / r, v / o.b / r);
 }
-/** Сцена: фон o.bg (по умолчанию 225,222,215), тело — эллипс, край размыт гауссом sig; тень — полоса d0…d1 снаружи; bar — прямоугольник. */
+/**
+ * Сцена: фон o.bg (по умолчанию 225,222,215), тело — эллипс, край размыт гауссом sig; тень — полоса d0…d1 снаружи; bar — прямоугольник;
+ * cloth — одежда на теле: где x ≥ x0 (и x ≤ x1, если есть) и y0 ≤ y ≤ y1, тело цвета c (трусы; цвет стены — щель); band — полоса цвета c шириной w по краю тела изнутри
+ * (y 240…360); noise — шум σ по каналам (гаусс, всегда одна и та же последовательность).
+ */
 function scene(o) {
   const erf = x => { const s = Math.sign(x), t = 1 / (1 + 0.3275911 * Math.abs(x));
     return s * (1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x)); };
   const P = z => 0.5 * (1 + erf(z / Math.SQRT2)), BG = o.bg || [225, 222, 215], body = o.body || [205, 170, 150], sig = o.sig;
   const color = (x, y) => {
     const d = edist(o, x, y), c = BG.slice(), add = (col, al) => { for (let k = 0; k < 3; k++) c[k] += al * (col[k] - BG[k]); };
-    add(body, P(-d / sig));
+    const on = (col, al) => { for (let k = 0; k < 3; k++) bc[k] += al * (col[k] - bc[k]); }, bc = body.slice();
+    if (o.band) on(o.band.c, P((d + o.band.w) / sig) * (P((y - 240) / sig) - P((y - 360) / sig)));
+    if (o.cloth) { const r = o.cloth; on(r.c, (P((x - r.x0) / sig) - (r.x1 == null ? 0 : P((x - r.x1) / sig))) * (P((y - r.y0) / sig) - P((y - r.y1) / sig))); }
+    add(bc, P(-d / sig));
     if (o.shadow) add(o.shadow.c, P((d - o.shadow.d0) / sig) - P((d - o.shadow.d1) / sig));
     if (o.bar) { const r = o.bar; add(r.c, (P((x - r.x0) / sig) - P((x - r.x1) / sig)) * (P((y - r.y0) / sig) - P((y - r.y1) / sig))); }
     return c;
   };
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
   const pix = (x0, y0, w, h) => {
     const data = new Uint8ClampedArray(w * h * 4);
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
       const c = color(x0 + i + 0.5, y0 + j + 0.5), q = (j * w + i) * 4;
-      data[q] = c[0]; data[q + 1] = c[1]; data[q + 2] = c[2]; data[q + 3] = 255;
+      for (let k = 0; k < 3; k++) data[q + k] = c[k] + (o.noise ? o.noise * gauss() : 0);
+      data[q + 3] = 255;
     }
     return {x0, y0, w, h, data};
   };
@@ -224,30 +235,85 @@ const skinLine = (body, x0, x1, d) => Object.assign(body ? {body} : {}, {bar: {c
 const offLine = (o, tol) => refine(o).out.filter(p => p.ok === true && truth(o, p) > tol);
 
 // батарея сцен у правого края тела (x 370 на y 300; по ревью задачи 8): рамы двери за телом на разном зазоре, тень вплотную к телу,
-// линии на коже, светлая кожа на белой стене, тело ≈ фон. Край — на теле (≤ 1.5 px; сцена B — ≤ 2.5) или неуверенно
+// линии на коже, светлая кожа на белой стене; тёмный и серый фон, шум, тёмная одежда, тонкие линии, кадр сразу за телом.
+// Край — на теле (≤ 1.5 px; сцена B — ≤ 2.5) или неуверенно; уверенных — не меньше половины. o.r — область снимка (иначе RIGHT)
+const W = [225, 222, 215], dk = (c, d) => c.map(x => x - d);
 const BATTERY = (() => {
-  const W = [225, 222, 215], dk = (c, d) => c.map(x => x - d), list = [['plain', {}], ['light body', {body: LIGHT}],
-    ['light skin, white wall', {body: [228, 205, 190], bg: [246, 245, 242]}]];
+  const list = [['plain', {}], ['light body', {body: LIGHT}], ['light skin, white wall', {body: [228, 205, 190], bg: [246, 245, 242]}]];
   for (const [fn, fc] of [['light frame', [175, 175, 170]], ['dark frame', [120, 120, 115]]]) for (const [bn, body] of [['light', LIGHT], ['default', null]])
     for (const gap of [2, 4, 6, 8, 10]) list.push([`${fn}, ${bn} body, gap ${gap}`, Object.assign(body ? {body} : {}, {bar: {c: fc, x0: 370 + gap, x1: 374 + gap, y0: 200, y1: 400}})]);
   for (const d of [30, 40, 50]) for (const w of [8, 12]) for (const d0 of [0, 2]) list.push([`contact shadow −${d}, ${w} px, gap ${d0}`, {shadow: {c: dk(W, d), d0, d1: d0 + w}}]);
   for (const [n, body, x0, x1, d] of [['A', LIGHT, 358, 364, 40], ['B', LIGHT, 356, 362, 30], ['C', LIGHT, 361, 365, 40], ['D3', null, 362, 365, 40],
     ['D4', null, 361, 365, 40], ['10 px inside, light', LIGHT, 354, 360, 40], ['10 px inside, default', null, 354, 360, 60]])
     list.push([`line on skin ${n}`, skinLine(body, x0, x1, d), n === 'B' ? 2.5 : 1.5]);
+  // тёмный и серый фон: размытие смешивает RGB линейно, цветность — нет (середина по цветности уезжала наружу на 1.3…5.7 px)
+  for (const [bn, bg] of [['mid-grey', [90, 90, 92]], ['dark', [25, 25, 28]], ['near-black', [6, 6, 8]]]) for (const [b2, body] of [['default', null], ['light', LIGHT]])
+    for (const sig of [3, 1.5]) list.push([`${bn} background, ${b2} body, σ ${sig}`, Object.assign(body ? {body} : {}, {bg, sig})]);
+  // шум по каналам (у почти чёрного цветность — шум ~1/(r + g + b): без приглушения DARK фон рвётся, край уезжает наружу)
+  for (const [n, o] of [['light wall', {}], ['light skin, white wall', {body: [228, 205, 190], bg: [246, 245, 242]}], ['mid-grey', {bg: [90, 90, 92]}],
+    ['dark', {bg: [25, 25, 28]}], ['dark', {bg: [25, 25, 28]}, 8], ['near-black', {bg: [6, 6, 8]}, 3], ['near-black', {bg: [6, 6, 8]}, 6]].map(([n, o, z]) => [n, Object.assign(o, {noise: z || 4})]))
+    list.push([`${n} background, noise ${o.noise}`, o]);
+  // тёмные трусы ниже пояса (y ≥ 300): у края — тёмное на светлой стене
+  for (const [cn, c] of [['black', [25, 25, 30]], ['navy', [35, 40, 70]], ['dark grey', [70, 70, 72]]]) for (const noise of [0, 3])
+    list.push([`${cn} briefs below the waist, noise ${noise}`, {cloth: {c, x0: -1e4, y0: 300, y1: 1e4}, noise}]);
+  // одежда без оттенка на серой стене: тело и фон различаются только яркостью — положение по полному RGB, не по оттенку
+  for (const [cn, c] of [['neutral black', [30, 30, 30]], ['near-neutral grey', [72, 70, 70]], ['near-neutral black', [31, 30, 30]]]) for (const noise of [0, 3])
+    list.push([`${cn} clothing, neutral wall, noise ${noise}`, {body: c, bg: [230, 230, 230], noise}]);
+  // тонкая тёмная линия на коже (σ 1) и щель цвета стены 2–2.5 px в 6 px от края (σ 0.7–1): фон не дольше RUN — не край
+  for (const [x0, x1, d] of [[362, 363, 60], [362, 364, 60], [360, 362, 80], [364, 365, 80], [365, 366, 50]])
+    list.push([`thin line ${x0}–${x1} −${d} on the skin, σ 1`, {sig: 1, body: LIGHT, bar: {c: dk(W, d), x0, x1, y0: 240, y1: 360}}]);
+  for (const [w, sig] of [[2, 0.7], [2.5, 0.7], [2.5, 1]]) list.push([`wall-coloured slit ${w} px, 6 px inside, σ ${sig}`, {sig, cloth: {c: W, x0: 364 - w, x1: 364, y0: 270, y1: 330}}]);
+  // кадр кончается в 32 px за краем: фон за полосой — у части точек вне снимка, берётся у соседей
+  list.push(['photo ends 32 px past the edge', {r: [300, 170, 110, 260]}]);
   return list;
 })();
+// тело и фон не различить → ни одной уверенной точки: тело ≈ фон (CONTRAST_MIN, SEP), лёгкий оттенок с шумом (перепад < CONTRAST_MIN),
+// серая одежда с тенью вплотную (признаки тела и фона ближе SEP: тень ближе к одежде, чем к стене)
+const UNSURE = [['body ≈ background', {body: [228, 224, 218]}], ['body ≈ background, darker', {body: [219, 216, 212]}],
+  ['faint tint +5, noise 3', {body: [230, 220, 212], noise: 3}], ['faint green tint, noise 3', {body: [222, 226, 213], noise: 3}],
+  ['grey shirt −25, contact shadow −30', {body: dk(W, 25), shadow: {c: dk(W, 30), d0: 0, d1: 8}}],
+  ['grey shirt −30, contact shadow −35', {body: dk(W, 30), shadow: {c: dk(W, 35), d0: 0, d1: 8}}]];
 const RIGHT = [300, 170, 180, 260];                                         // считаем только правый край (быстрее): рамы, тени, линии — там
 
-test('refineContour: scene battery — edge on the body (≤ 1.5 px) or ok false; low contrast → ok false', () => {
+test('refineContour: scene battery — edge on the body (≤ 1.5 px) or ok false; indistinguishable → no confident point', () => {
   const fails = [];
   for (const [name, o, tol = 1.5] of BATTERY) {
-    const {out} = refine(o, RIGHT), ok = out.filter(p => p.ok === true), err = ok.map(p => truth(o, p)), max = Math.max(0, ...err);
+    const {out} = refine(o, o.r || RIGHT), ok = out.filter(p => p.ok === true), err = ok.map(p => truth(o, p)), max = Math.max(0, ...err);
     const seen = out.filter(p => p.ok !== null).length;
     if (max > tol || ok.length < 0.5 * seen) fails.push(`${name}: уверенных ${ok.length}/${seen}, ошибка до ${max.toFixed(1)} px`);
   }
-  for (const body of [[228, 224, 218], [219, 216, 212]]) {
-    const {out} = refine({body}, RIGHT);
-    if (out.some(p => p.ok === true)) fails.push(`тело ≈ фон ${body}: есть уверенные`);
+  for (const [name, o] of UNSURE) {
+    const n = refine(o, RIGHT).out.filter(p => p.ok === true).length;
+    if (n) fails.push(`${name}: уверенных ${n}`);
+  }
+  assert.deepStrictEqual(fails, []);
+});
+
+// Известные ограничения (docs/06): закреплено, как есть сейчас, — край уходит не дальше указанного. Стало лучше — сцену в батарею.
+// · предмет вплотную, похожий на кожу оттенком (полотенце, сумка, деревянная рама при зазоре ≤ 4 px): для «тело или фон» он — тело;
+// · тёмная полоса по краю изнутри (чёрные трусы с вертикальной границей у края, тёмная кромка одежды): то же, что тёмная дверь или рама
+//   вплотную к телу — проверка «тёмное у края → неуверенно» снимала замер с рук у тёмной двери (без замера спереди 13 → 35 %);
+// · серая одежда (без оттенка) и тень вплотную темнее неё: тень ближе к одежде, чем к стене.
+const LIMITS = (() => {
+  const list = [];
+  for (const [n, c, w, max] of [['red towel', [190, 70, 60], 8, 12], ['red towel', [190, 70, 60], 12, 16], ['brown bag', [120, 80, 55], 8, 9.5], ['brown bag', [120, 80, 55], 12, 13.5],
+    ['beige bag', [190, 160, 120], 8, 10], ['beige bag', [190, 160, 120], 12, 14], ['skin-like towel', [215, 180, 160], 8, 9], ['skin-like towel', [215, 180, 160], 12, 13]])
+    list.push([`${n} touching, ${w} px`, {shadow: {c, d0: 0, d1: w}}, max]);
+  for (const [n, c, body, gap, max] of [['wood', [170, 120, 80], null, 2, 12], ['wood', [170, 120, 80], null, 4, 12], ['wood', [170, 120, 80], LIGHT, 4, 15],
+    ['dark wood', [120, 80, 50], null, 4, 10], ['dark wood', [120, 80, 50], LIGHT, 6, 13.5], ['beige', [200, 175, 140], LIGHT, 4, 12]])
+    list.push([`${n} frame, ${body ? 'light' : 'default'} body, gap ${gap}`, Object.assign(body ? {body} : {}, {bar: {c, x0: 370 + gap, x1: 374 + gap, y0: 200, y1: 400}}), max]);
+  for (const [n, c, w, max] of [['black', [25, 25, 30], 8, 10], ['black', [25, 25, 30], 12, 14], ['navy', [35, 40, 70], 8, 11]])
+    list.push([`${n} band ${w} px along the edge`, {band: {c, w}}, max]);
+  for (const [x0, max] of [[358, 14], [362, 10]]) list.push([`black briefs from x ${x0} to the edge`, {cloth: {c: [25, 25, 30], x0, y0: 240, y1: 360}}, max]);
+  list.push(['grey shirt −40, contact shadow −60', {body: dk(W, 40), shadow: {c: dk(W, 60), d0: 0, d1: 8}}, 10.5]);
+  return list;
+})();
+
+test('refineContour: known limitations — confident edge never runs past the recorded bound (touching objects, dark band at the edge)', () => {
+  const fails = [];
+  for (const [name, o, bound] of LIMITS) {
+    const ok = refine(o, RIGHT).out.filter(p => p.ok === true), max = Math.max(0, ...ok.map(p => truth(o, p)));
+    if (max > bound) fails.push(`${name}: ошибка до ${max.toFixed(1)} > ${bound} px`);
   }
   assert.deepStrictEqual(fails, []);
 });
@@ -283,6 +349,20 @@ test('refineContour: coarse mask (16 px cells) + body-coloured spike → outlier
   const ok = out.filter(p => p.ok === true);
   assert.ok(ok.length >= 0.9 * out.length, `уверенных ${ok.length} из ${out.length}`);
   for (const p of ok) assert.ok(truth(o, p) <= 1, `${p.x.toFixed(1)},${p.y.toFixed(1)} в ${truth(o, p).toFixed(2)} px от края`);
+});
+
+test('refineContour: body-coloured spike under blur σ 3 → replaced from neighbours within the blurred silhouette (≤ 3.5 px), fix true', () => {
+  // при σ 3 выступ 12 px высотой размыт и по y: на 1 px за его концом в снимке ещё 0.37 цвета выступа, середина силуэта (α = ½)
+  // там на 3.4 px снаружи эллипса. Соседи выброса стоят на этом размытом силуэте — замена по ним не дальше 3.5 px; дальше 10 px
+  // от выступа по y — край тела, ≤ 1 px
+  for (const o of [{sig: 3, bar: {c: [205, 170, 150], x0: 370, x1: 382, y0: 295, y1: 305}}, {cell: 16, sig: 3, bar: {c: [205, 170, 150], x0: 370, x1: 382, y0: 294, y1: 306}}]) {
+    const {poly, out} = refine(o);
+    const moved = out.filter((p, i) => p.ok === false && (p.x !== poly[i][0] || p.y !== poly[i][1]));
+    assert.ok(moved.length >= 1, 'выступ не помечен');
+    for (const p of moved) { assert.strictEqual(p.fix, true); assert.ok(truth(o, p) <= 3.5, `замена ${p.x.toFixed(1)},${p.y.toFixed(1)} в ${truth(o, p).toFixed(2)} px`); }
+    for (const p of out.filter(p => p.ok === true && p.x > 300))
+      assert.ok(truth(o, p) <= (Math.abs(p.y - 300) <= 16 ? 3.5 : 1), `${p.x.toFixed(1)},${p.y.toFixed(1)} в ${truth(o, p).toFixed(2)} px от края`);
+  }
 });
 
 test('refineContour: outlier replaced from a majority of confident neighbours → fix true; weak contrast → no fix', () => {

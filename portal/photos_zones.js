@@ -21,16 +21,19 @@
   const DT = 0.5, SIGMA = 1.5;                                        // шаг профиля вдоль нормали и его сглаживание (гаусс), px снимка
   const MED_WIN = 3;                                                  // полуокно скользящей медианы смещений (окно 7)
   const TAN = 3;                                                      // касательная — по точкам ±3 (на ±1 нормаль ходит по ступенькам маски)
-  // край по цвету: признак цвета — цветность (r, g / (r + g + b)) × CHROMA и яркость (/255) × 1: кожа цветная, стена, тень, рама —
-  // почти серые; тень на стене — фон, линия на коже — тело
-  const CHROMA = 20;
+  // край по цвету: признак цвета — отход от серого (r, g − среднее) / (r + g + b) × CHROMA и яркость (/765) × 1: кожа цветная, стена,
+  // тень, рама — почти серые; тень на стене — фон, линия на коже — тело. У тёмных (r + g + b < DARK) отход делится на DARK:
+  // цветность почти чёрного — шум ~1/(r + g + b), он рвал бы полосу фона
+  const CHROMA = 20, DARK = 300;
   const SEP = 0.15;                                                   // цвет тела и фона различимы: расстояние признаков ≥ SEP, иначе неуверенно
   const BG_W = 16, BG_NB = 7;                                         // цвет фона — медиана 16 px за полосой; не влезло — медиана соседей ±7
-  const RUN = 2, PEAK_W = 1;                                          // фон короче 2 px — шум; положение края — пик перепада в ±1 px от перехода
+  const RUN = 2;                                                      // фон короче 2 px (и обрезанный концом полосы) — шум, не край
+  const XW = 4;                                                       // середина края (α = ½) ищется в ±4 px от перехода тело → фон
+  const HUE_MIN = 0.25;                                               // тело и фон различаются оттенком: его доля в перепаде RGB ≥ 0.25 (иначе — яркостью)
   const SIDE = [4, 8];                                                // перепад: средний цвет в 4–8 px внутрь и наружу от края
 
-  /** Признак цвета для «тело или фон»: [CHROMA·r/Σ, CHROMA·g/Σ, яркость 0…1]. */
-  const feat = (r, g, b) => { const s = r + g + b + 1e-6; return [CHROMA * r / s, CHROMA * g / s, s / 765]; };
+  /** Признак цвета для «тело или фон»: [CHROMA·(r − m)/max(Σ, DARK), то же для g, яркость Σ/765], m = Σ/3. */
+  const feat = (r, g, b) => { const s = r + g + b, m = s / 3, d = CHROMA / Math.max(s, DARK); return [d * (r - m), d * (g - m), s / 765]; };
   const fdist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
   /** Корпус |шея − таз|, px снимка; точек нет → 0. */
@@ -146,12 +149,12 @@
    * (нормаль — к касательной по точкам ±3) в полосе ±SEARCH·корпус (шаг 0.5 px, билинейно, сглаживание гауссом σ 1.5 px);
    * каждый отсчёт — «тело» или «фон»: ближе по признаку цвета (feat: цветность весит больше яркости) к цвету тела (медиана начала
    * полосы и ещё R глубже) или фона (медиана BG_W px за полосой; не влезло в pix — медиана соседей ±BG_NB); край — первый изнутри
-   * переход тело → фон, после которого фон держится дольше RUN px (серая тень вплотную к телу, рама двери — фон; линия на коже — тело);
-   * положение — где цвет посередине между телом и фоном, уточнённое пиком |d/dt RGB| в ±PEAK_W px
-   * (с уточнением параболой); уверенность — тело и фон различимы (≥ SEP), переход не у конца полосы и перепад среднего цвета в 4–8 px
+   * переход тело → фон, после которого фон держится дольше RUN px внутри полосы (серая тень вплотную к телу, рама двери — фон; линия
+   * на коже — тело); положение — по RGB: доля тела α = ½ (проекция на «тело − фон», без оси серого, если они различаются оттенком)
+   * в ±XW px от перехода; уверенность — тело и фон различимы (≥ SEP) и перепад среднего цвета в 4–8 px
    * по обе стороны края ≥ CONTRAST_MIN.
    * pix = {x0, y0, w, h, data: RGBA} — прямоугольник снимка. → [{x, y, ok}]: ok true — край найден;
-   * false — тело и фон неразличимы, перехода нет, он у конца полосы или перепад слабый (точка как была) либо выброс против соседей (точка — по медиане соседей
+   * false — тело и фон неразличимы, перехода нет (или он у конца полосы) или перепад слабый (точка как была) либо выброс против соседей (точка — по медиане соседей
    * от сглаженного контура, без ступенек маски; уверенных соседей в окне ±3, кроме самой точки, — не меньше 4 из 6: ещё fix true —
    * замер по ней можно);
    * null — полоса не помещается в pix (точка как была).
@@ -166,7 +169,7 @@
     for (let i = 0; i < ker.length; i++) ker[i] /= ks;
     const E = Math.max(M + 1, Math.ceil(SIDE[1] / DT)), NS = 2 * (K + E) + 1, ext = (K + E) * DT;  // запас: сглаживание, производная, перепад
     const NB = Math.ceil(BG_W / DT);                                  // отсчётов фона за полосой
-    const raw = new Float64Array(3 * NS), sm = new Float64Array(3 * NS), g = new Float64Array(2 * K + 1), cls = new Int8Array(2 * K + 1);
+    const raw = new Float64Array(3 * NS), sm = new Float64Array(3 * NS), cls = new Int8Array(2 * K + 1);
     const buf = [0, 1, 2].map(() => new Float64Array(Math.max(E + K, NB)));
     const T = new Float64Array(n), NX = new Float64Array(n), NY = new Float64Array(n), st = new Int8Array(n);  // st: 0 вне, 1 край, 2 неуверенно
     const BODY = new Float64Array(3 * n), BACK = new Float64Array(3 * n), hasB = new Uint8Array(n), use = new Uint8Array(n);
@@ -210,8 +213,8 @@
       okB[i] = 1;
     }
     // 2) профиль полосы: каждый отсчёт — «тело» или «фон» по цвету (цветность весит больше яркости); край — первый изнутри переход
-    // тело → фон, после которого фон держится дольше RUN px; положение — пик |d/dt RGB| в ±PEAK_W px от перехода
-    const lo = Math.ceil(SIDE[0] / DT), hi = Math.floor(SIDE[1] / DT), run = Math.ceil(RUN / DT), pw = Math.round(PEAK_W / DT);
+    // тело → фон, после которого фон держится дольше RUN px внутри полосы; положение — по RGB (ниже)
+    const lo = Math.ceil(SIDE[0] / DT), hi = Math.floor(SIDE[1] / DT), run = Math.ceil(RUN / DT), xw = Math.round(XW / DT);
     for (let i = 0; i < n; i++) {
       if (!use[i]) continue;
       const p = poly[i], nx = NX[i], ny = NY[i];
@@ -229,11 +232,8 @@
         for (let j = -M; j <= M; j++) acc += ker[j + M] * raw[(s + j) * 3 + c];
         sm[s * 3 + c] = acc;
       }
-      for (let k = 0; k <= 2 * K; k++) {                              // g(t) = |d/dt RGB|, класс отсчёта: 1 тело, 0 фон
-        const s = k + E;
-        const dr = sm[(s + 1) * 3] - sm[(s - 1) * 3], dg = sm[(s + 1) * 3 + 1] - sm[(s - 1) * 3 + 1], db = sm[(s + 1) * 3 + 2] - sm[(s - 1) * 3 + 2];
-        g[k] = Math.hypot(dr, dg, db) / (2 * DT);
-        const f = feat(sm[s * 3], sm[s * 3 + 1], sm[s * 3 + 2]);
+      for (let k = 0; k <= 2 * K; k++) {                              // класс отсчёта: 1 тело, 0 фон
+        const s = k + E, f = feat(sm[s * 3], sm[s * 3 + 1], sm[s * 3 + 2]);
         cls[k] = fdist(f, fb) < fdist(f, fg) ? 1 : 0;
       }
       let kc = -1;                                                    // первый отсчёт фона, после которого фон держится дольше run
@@ -241,23 +241,26 @@
         if (cls[k]) continue;
         let e = k;
         while (e <= 2 * K && !cls[e]) e++;
-        if (e - k > run || e > 2 * K) kc = k; else k = e;
+        if (e - k > run) kc = k; else k = e;
       }
-      const sep = fdist(fb, fg) >= SEP;
-      // переход — где цвет посередине между телом и фоном (линейно между отсчётами); уточнение — пик перепада в ±PEAK_W px от него
-      const mem = k => { const s = k + E, f = feat(sm[s * 3], sm[s * 3 + 1], sm[s * 3 + 2]), a = fdist(f, fb), b = fdist(f, fg); return (b - a) / (a + b + 1e-9); };
+      // положение: доля тела α(t) по RGB — проекция (цвет − фон) на (тело − фон); размытие смешивает RGB линейно, поэтому α = ½ —
+      // середина края при любом фоне, тёмном тоже. Тело и фон различаются оттенком — проекция без оси серого (тень, рама, тёмный фон
+      // серые: α ≈ 0 на любом из них); почти только яркостью (одежда без оттенка на стене) — по полному RGB.
+      // α = ½ — ближайшее к переходу в ±XW px (нет — сам переход). Уточнение пиком |d/dt RGB| снято: ни в одной сцене не помогало
       let t = 0;
       if (kc > 0) {
-        const m0 = mem(kc - 1), m1 = mem(kc), kx = kc - 1 + m0 / (m0 - m1 || 1e-9);
-        let kb = -1;
-        for (let k = Math.max(1, Math.ceil(kx - pw)); k <= Math.min(2 * K - 1, Math.floor(kx + pw)); k++)
-          if (g[k] >= g[k - 1] && g[k] > g[k + 1] && (kb < 0 || g[k] > g[kb])) kb = k;
-        t = kx * DT - R;
-        if (kb > 0) {                                                 // вершина параболы по трём отсчётам
-          const den = g[kb - 1] - 2 * g[kb] + g[kb + 1];
-          t = kb * DT - R;
-          if (den < 0) t += Math.max(-0.5, Math.min(0.5, 0.5 * (g[kb - 1] - g[kb + 1]) / den)) * DT;
+        const br = BK[i * 3], bgc = BK[i * 3 + 1], bb = BK[i * 3 + 2], vr = BODY[i * 3] - br, vg = BODY[i * 3 + 1] - bgc, vb = BODY[i * 3 + 2] - bb;
+        const vm = (vr + vg + vb) / 3, hue = (vr - vm) ** 2 + (vg - vm) ** 2 + (vb - vm) ** 2, grey = hue >= HUE_MIN * HUE_MIN * (vr * vr + vg * vg + vb * vb) ? 0 : 3;
+        const ip = (a0, a1, a2) => { const m = (a0 + a1 + a2) / 3; return (a0 - m) * (vr - vm) + (a1 - m) * (vg - vm) + (a2 - m) * (vb - vm) + grey * m * vm; };
+        const vv = ip(vr, vg, vb) || 1e-9, half = k => { const s = (k + E) * 3; return ip(sm[s] - br, sm[s + 1] - bgc, sm[s + 2] - bb) / vv - 0.5; };
+        let kx = -1;
+        for (let d = 0; d <= xw && kx < 0; d++) for (const k of [kc - 1 - d, kc - 1 + d]) {
+          if (kx >= 0 || k < 0 || k >= 2 * K) continue;
+          const a = half(k), b = half(k + 1);
+          if (a >= 0 && b < 0) kx = k + a / (a - b);
         }
+        if (kx < 0) kx = kc - 0.5;
+        t = kx * DT - R;
       }
       // перепад: средний цвет (до сглаживания) в 4–8 px внутрь и наружу от найденного края
       let dr = 0, dg = 0, db = 0, cnt = 0;
@@ -266,7 +269,7 @@
         const sa = Math.min(NS - 1, s0 + j) * 3, sb = Math.max(0, s0 - j) * 3;
         dr += raw[sa] - raw[sb]; dg += raw[sa + 1] - raw[sb + 1]; db += raw[sa + 2] - raw[sb + 2]; cnt++;
       }
-      st[i] = kc > 0 && sep && Math.hypot(dr, dg, db) / cnt >= CONTRAST_MIN && Math.abs(t) < R - 2 ? 1 : 2;
+      st[i] = kc > 0 && fdist(fb, fg) >= SEP && Math.hypot(dr, dg, db) / cnt >= CONTRAST_MIN ? 1 : 2;
       T[i] = t;
       if (st[i] === 1) { out[i].x = p[0] + t * nx; out[i].y = p[1] + t * ny; out[i].ok = true; } else out[i].ok = false;
     }
