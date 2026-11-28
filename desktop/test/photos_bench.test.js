@@ -261,3 +261,105 @@ test('bench location: public photos and their cache in the project (not in git),
   for (const s of ['own', 'extra']) assert.ok(r.dirs[s].startsWith(r.own + path.sep), s);
   assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\/photo-bench\/$/m);
 });
+
+// ---------- зоны: повторяемость, шум по сериям, уточнение края (записи без фото) ----------
+const Z = globalThis.PhotosZones;                         // photos_bench_lib.js подключает portal/photos_zones.js
+const zm = (v, vMask = v, why = null) => ({v, why: v === null ? (why || 'край') : why, vMask, ms: 30});
+/** Запись кэша зон: варианты дрожания → {зона: замер}; поля, которых нет, — без замера. */
+const zrec = (id, pose, date, variants) => ({key: 'k', id, sha: 'sha_' + id, pose, date, variants});
+const shoulders = vals => Object.fromEntries(Object.entries(vals).map(([k, v]) => [k, {shoulders: zm(v)}]));
+
+function repeatFixture() {
+  const a = zrec('2026-01-01_front', 'front', '2026-01-01',
+    shoulders({full: 1000, crop1: 1010, crop2: 995, side920: 1000, side1126: 1020, full_mirror: null}));
+  const b = zrec('2026-01-08_front', 'front', '2026-01-08',
+    shoulders({full: 900, crop1: 905, crop2: 910, side920: 895, side1126: 900, full_mirror: 900}));
+  const arm = (r, l) => ({arm_r: zm(r), arm_l: zm(l)});
+  const c = zrec('2026-01-01_front_flex', 'front_flex', '2026-01-01', {full: arm(300, 320), crop1: arm(300, 320), crop2: arm(300, 320),
+    side920: arm(300, 320), side1126: arm(300, 320), full_mirror: arm(321, 300)});   // зеркало: правая рука ↔ левая
+  const index = {photos: {[a.id]: {date: a.date, pose: 'front', sha: a.sha}, [b.id]: {date: b.date, pose: 'front', sha: b.sha, sfit: 0.5},
+                          [c.id]: {date: c.date, pose: 'front_flex', sha: c.sha, sfit: 0.5}}};
+  return {records: [a, b, c], index, s: {[a.id]: 0.5}};
+}
+
+test('zone jitter variants: full, two crops within ±3 %, two detection sizes, mirror; deterministic', () => {
+  const v = B.zoneVariants(1000, 2000, 'a');
+  assert.deepStrictEqual(v.map(x => x.id), ['full', 'crop1', 'crop2', 'side920', 'side1126', 'full_mirror']);
+  assert.deepStrictEqual(v.find(x => x.id === 'side920'), {id: 'side920', side: 920});
+  assert.deepStrictEqual(v.find(x => x.id === 'full_mirror'), {id: 'full_mirror', mirror: true});
+  for (const c of v.filter(x => x.box).map(x => x.box)) {
+    assert.ok(c.x >= 0 && c.y >= 0 && c.x + c.w <= 1000 && c.y + c.h <= 2000, J(c));
+    assert.ok(c.x <= 30 && c.y <= 60 && c.x + c.w >= 970 && c.y + c.h >= 1940, J(c));
+  }
+  assert.notDeepStrictEqual(v[1].box, v[2].box);
+  assert.deepStrictEqual(B.zoneVariants(1000, 2000, 'a'), v);
+  assert.strictEqual(B.lineOf('front_flex', 'arm_l'), 'arm_front');
+  assert.strictEqual(B.lineOf('side_left', 'belly'), 'belly');
+  assert.strictEqual(B.lineOf('side', 'shoulders'), null);
+});
+
+test('evaluateZones: repeatability median/p90 per line in mm with height, % without', () => {
+  const {records, index, s} = repeatFixture();
+  // рост 172 см: 1 px шаблона = 0.4 мм; s = 0.5 → 1 px снимка = 0.2 мм
+  const mm = B.evaluateZones(records, {index, heightCm: 172, s});
+  assert.strictEqual(mm.unit, 'мм');
+  const sh = mm.lines.shoulders_front.repeat;
+  assert.deepStrictEqual([sh.pairs, sh.n, sh.missing], [10, 9, 1]);         // зеркало a без замера — не в счёт, отдельно
+  assert.deepStrictEqual([sh.median, sh.p90], [1, 4]);                       // 0,0,0,1,1,1,2,2,4 мм
+  const arm = mm.lines.arm_front.repeat;
+  assert.deepStrictEqual([arm.pairs, arm.n, arm.p90], [10, 10, 0.2]);        // правая с правой: в зеркале — с левой
+  // рост из индекса; --height-cm важнее
+  assert.strictEqual(B.evaluateZones(records, {index: Object.assign({height_cm: 172}, index), s}).lines.shoulders_front.repeat.p90, 4);
+  assert.strictEqual(B.evaluateZones(records, {index: Object.assign({height_cm: 100}, index), heightCm: 172, s}).lines.shoulders_front.repeat.p90, 4);
+  // без роста — % от v
+  const pc = B.evaluateZones(records, {index, s});
+  assert.strictEqual(pc.unit, '%');
+  assert.deepStrictEqual([pc.lines.shoulders_front.repeat.median, pc.lines.shoulders_front.repeat.p90], [0.6, 2]);
+  // снимки не из индекса профиля — не в счёт
+  assert.strictEqual(B.evaluateZones(records, {index: {photos: {}}, heightCm: 172, s}).lines.shoulders_front, undefined);
+});
+
+test('evaluateZones: series noise and refined-vs-mask', () => {
+  const v = [1000, 1010, 1000, 1010, 1000, 1010], vm = [1000, 1040, 990, 1050, 980, 1060];
+  const records = v.map((x, i) => zrec(`2026-02-0${i + 1}_front`, 'front', `2026-02-0${i + 1}`, {full: {shoulders: zm(x, vm[i])}}));
+  records.push(zrec('2026-02-01_back', 'back', '2026-02-01', {full: {shoulders: zm(800)}}));
+  const index = {photos: Object.fromEntries(records.map(r => [r.id, {date: r.date, pose: r.pose, sha: r.sha, sfit: 0.5}]))};
+  const st = B.evaluateZones(records, {index, heightCm: 172});
+  const sig = vals => Z.noise(vals.map(x => x * 0.5), 0).sigma;              // px шаблона — × sfit, как в приложении
+  const n = st.lines.shoulders_front.noise;
+  assert.strictEqual(n.n, 6);
+  assert.strictEqual(n.rough, false);
+  assert.strictEqual(n.sigma, Math.round(sig(v) * 10) / 10);
+  assert.strictEqual(n.sigmaMm, Math.round(sig(v) * 0.4 * 10) / 10);
+  assert.strictEqual(n.sigmaMask, Math.round(sig(vm) * 10) / 10);
+  assert.ok(n.sigma < n.sigmaMask);
+  const back = st.lines.shoulders_back.noise;                                // одна серия — оценка грубая, σ нет
+  assert.deepStrictEqual([back.n, back.rough, back.sigma], [1, true, null]);
+});
+
+test('reportZones: no per-photo values, bar lines with ✅/❌', () => {
+  const {records, index, s} = repeatFixture();
+  const r = B.reportZones(B.evaluateZones(records, {index, heightCm: 172, s}));
+  for (const h of ['## Зоны: повторяемость', '## Зоны: шум по сериям', '## Зоны: до/после уточнения', '## Планка «А готово»']) assert.ok(r.includes(h), h);
+  assert.match(r, /❌ Ширина по дельтам, спереди: p90 повторяемости 4 мм ≤ 3 мм/);
+  assert.match(r, /✅ Ширина руки, бицепс спереди: p90 повторяемости 0\.2 мм ≤ 2 мм/);
+  assert.match(r, /❌ Ширина по дельтам, спереди: σ\(уточнено\) < σ\(маска\) — мало серий/);
+  assert.doesNotMatch(r, /2026-01|1010|\b905\b|\b895\b|\b321\b|172/);         // ни снимков, ни их замеров, ни роста
+  const pc = B.reportZones(B.evaluateZones(records, {index, s}));
+  assert.match(pc, /нужен рост \(--height-cm\) Ширина по дельтам, спереди: p90 повторяемости 2 % \(нужно ≤ 3 мм\)/);
+  assert.doesNotMatch(pc.split('## Планка «А готово»')[1], /[✅❌] .*p90 повторяемости/);
+});
+
+test('zones cache key changes with photos_zones.js text', () => {
+  const p = {side: 1024}, k = B.zonesKey({sha: 'x', zonesText: 'a', params: p});
+  assert.strictEqual(B.zonesKey({sha: 'x', zonesText: 'a', params: {side: 1024}}), k);
+  assert.notStrictEqual(B.zonesKey({sha: 'x', zonesText: 'b', params: p}), k);
+  assert.notStrictEqual(B.zonesKey({sha: 'y', zonesText: 'a', params: p}), k);
+  assert.notStrictEqual(B.zonesKey({sha: 'x', zonesText: 'a', params: {side: 920}}), k);
+  assert.ok(B.zonesText().includes('ZONES_VERSION'));                        // настоящий portal/photos_zones.js
+});
+
+test('bench page loads the zone logic', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'bench', 'detect.html'), 'utf8');
+  assert.ok(html.indexOf('photos_core.js') < html.indexOf('photos_zones.js') && html.indexOf('photos_zones.js') < html.indexOf('detect_page.js'), html);
+});

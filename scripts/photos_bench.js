@@ -21,6 +21,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {spawnSync} = require('node:child_process');
 const B = require('./photos_bench_lib.js');
+const Z = globalThis.PhotosZones;                       // подключает photos_bench_lib.js
 
 const ROOT = path.join(__dirname, '..');
 const BENCH = process.env.PHOTO_BENCH || path.join(ROOT, 'photo-bench');
@@ -137,14 +138,69 @@ function readCache(dirs) {
   return out;
 }
 
-function evalCmd(o) {
-  const {p, dirs} = params(o), entries = readCache(dirs);
-  if (!entries.length) throw new Error('Кэш пуст — сначала: node scripts/photos_bench.js fetch --yes, потом detect');
-  if (!o.pad && !o['no-retry']) {                       // повтор с полем, как в приложении
+/** Кэш поиска под параметры; без --pad и --no-retry — с повтором с полем, как в приложении. */
+function cacheEntries(o) {
+  const entries = readCache(params(o).dirs);
+  if (entries.length && !o.pad && !o['no-retry']) {
     const retry = readCache(params(Object.assign({}, o, {pad: globalThis.PhotosCore.DETECT.retryPad})).dirs);
-    if (retry.length) entries.splice(0, entries.length, ...B.mergeRetry(entries, retry));
-    else console.warn('нет прогона с полем — оценка без повтора (node scripts/photos_bench.js detect)');
+    if (retry.length) return B.mergeRetry(entries, retry);
+    console.warn('нет прогона с полем — оценка без повтора (node scripts/photos_bench.js detect)');
   }
+  return entries;
+}
+
+/** Папка photos профиля и её индекс (null — индекса нет). */
+function ownIndex(o) {
+  const dir = require('./csv.js').profileDir(process.env, undefined, o.profile || null);
+  if (!dir) throw new Error('Папка данных не найдена: откройте SEL и выберите её (или HEALTH_DATA=<папка>)');
+  const photos = path.join(dir, 'photos'), idx = path.join(photos, 'photos.js');
+  return {photos, index: fs.existsSync(idx) ? B.readIndex(idx) : null};
+}
+
+/** Записи кэша поиска только снимков профиля (масштаб s — подгонка по его снимкам, как в приложении). */
+const mine = (entries, index) => entries.filter(e => e.source === 'own' && index && index.photos && index.photos[e.id]);
+
+/** Параметры замеров зон (в ключ кэша): поиск фигуры как в приложении + дрожание. */
+function zoneParams() {
+  const D = globalThis.PhotosCore.DETECT;
+  return {model: MODEL, side: D.side, minDetect: D.minDetect, retryPad: D.retryPad, amp: B.JITTER, sides: B.ZONE_SIDES, variants: B.ZONE_VARIANTS};
+}
+
+/** Замеры зон своих снимков по вариантам дрожания (Electron без окна) → PRIVATE/zones; --sheet — листы в PRIVATE/sheets. */
+function zones(o) {
+  const {photos, index} = ownIndex(o);
+  if (!index) throw new Error('В профиле нет фото');
+  const s = B.scalesOf(mine(cacheEntries({}), index)), text = B.zonesText(), p = zoneParams();
+  if (o.sheet && !Object.keys(s).length) console.warn('нет кэша поиска своих снимков — листы по масштабу из индекса (node scripts/photos_bench.js detect --source own)');
+  const list = B.ownJobs(index, photos).filter(j => Z.zonesFor(j.pose).length && fs.existsSync(j.file)).sort((a, b) => a.id < b.id ? -1 : 1)
+    .map(j => { const q = index.photos[j.id]; return Object.assign(j, {date: q.date, s: s[j.id] || q.sfit || q.s || null, key: B.zonesKey({sha: j.sha, zonesText: text, params: p})}); });
+  const file = path.join(os.tmpdir(), `photo-bench-zones-${process.pid}.json`);   // пути к своим снимкам — не в проект
+  fs.writeFileSync(file, JSON.stringify({mode: 'zones', zonesDir: path.join(PRIVATE, 'zones'), sheetsDir: o.sheet ? path.join(PRIVATE, 'sheets') : null, params: p, jobs: list}));
+  console.log(`снимков с зонами: ${list.length} → ${path.join(PRIVATE, 'zones')}`);
+  const electron = require(path.join(ROOT, 'desktop', 'node_modules', 'electron'));
+  const r = spawnSync(electron, [path.join(ROOT, 'desktop', 'bench', 'photos_detect.js'), file], {stdio: 'inherit'});
+  fs.rmSync(file, {force: true});
+  return r.status || 0;
+}
+
+/** Разделы зон для отчёта: записи под нынешний код зон, снимки профиля; null — зон не считали. */
+function zonesReport(o, entries) {
+  const zdir = path.join(PRIVATE, 'zones');
+  if (!fs.existsSync(zdir)) return null;
+  const {index} = ownIndex(o), text = B.zonesText(), p = zoneParams(), recs = [];
+  let stale = 0;
+  for (const f of fs.readdirSync(zdir)) if (f.endsWith('.json')) {
+    const r = JSON.parse(fs.readFileSync(path.join(zdir, f), 'utf8'));
+    if (r.key === B.zonesKey({sha: r.sha, zonesText: text, params: p})) recs.push(r); else stale++;
+  }
+  if (stale) console.warn(`зоны: ${stale} записей под прежний код зон — не в счёт (node scripts/photos_bench.js zones)`);
+  const heightCm = o['height-cm'] ? Z.parseHeight(o['height-cm']) : null;
+  return B.reportZones(B.evaluateZones(recs, {index: index || {photos: {}}, heightCm, s: B.scalesOf(mine(entries, index))}));
+}
+
+function evalCmd(o) {
+  const {p} = params(o), entries = cacheEntries(o);
+  if (!entries.length) throw new Error('Кэш пуст — сначала: node scripts/photos_bench.js fetch --yes, потом detect');
   const bf = path.join(PRIVATE, 'baseline.json');         // из своих снимков — вне проекта
   if (o.baseline) {
     fs.mkdirSync(PRIVATE, {recursive: true});
@@ -154,7 +210,9 @@ function evalCmd(o) {
   }
   const stats = B.evaluate(entries, {baseline: fs.existsSync(bf) ? JSON.parse(fs.readFileSync(bf, 'utf8')) : null});
   const d = new Date(), pad = n => String(n).padStart(2, '0');
-  const text = B.report(stats, {date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`, params: p});
+  const zr = zonesReport(o, entries);
+  const text = B.report(stats, {date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`, params: p}) +
+    (zr ? '\n' + zr : '');
   fs.mkdirSync(BENCH, {recursive: true});
   fs.writeFileSync(path.join(BENCH, 'report.md'), text);
   console.log(text);
@@ -163,7 +221,7 @@ function evalCmd(o) {
 
 if (require.main === module) {
   const o = parseArgs(process.argv.slice(2));
-  const cmds = {detect, fetch: fetchCoco, eval: evalCmd};
+  const cmds = {detect, fetch: fetchCoco, eval: evalCmd, zones};
   if (!cmds[o.cmd]) { console.error('Команды: ' + Object.keys(cmds).join(', ') + ' (см. начало scripts/photos_bench.js)'); process.exit(1); }
   try { process.exit(cmds[o.cmd](o)); } catch (e) { console.error('ОШИБКА: ' + e.message); process.exit(1); }
 }

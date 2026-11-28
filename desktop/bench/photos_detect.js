@@ -3,6 +3,9 @@
 // jobs.json = {cacheDirs: {источник: папка}, params, jobs: [{source, id, file, pose, sha, crops | null, gt?}]}; crops null — свои снимки:
 // варианты кадра (scripts/photos_bench_lib.js VARIANTS) режутся по точкам, найденным на целом снимке. Каждый вариант — ещё и
 // зеркально. Кэш: <cacheDirs[source]>/<id>__<variant>.json (точки MediaPipe как есть, маска RLE, рамка среза, правильная поза).
+// Режим zones (scripts/photos_bench.js zones): cfg = {mode: 'zones', zonesDir, sheetsDir | null, params, jobs: [{id, file, pose, sha,
+// date, s, key}]} — замеры зон по вариантам дрожания (B.zoneVariants) → <zonesDir>/<sha>.json (только {v, why, vMask, ms}, без
+// контуров); ключ не совпал — пересчёт. sheetsDir — ещё листы <sheetsDir>/<линия>.jpg (вырезки full с уточнённым контуром).
 // Не часть приложения: main.js это не подключает, в сборку не входит.
 'use strict';
 const {app, BrowserWindow} = require('electron');
@@ -17,6 +20,7 @@ async function main() {
   const win = new BrowserWindow({show: false, webPreferences: {backgroundThrottling: false}});
   await win.loadFile(path.join(__dirname, 'detect.html'));
   const call = (fn, ...args) => win.webContents.executeJavaScript(`Bench.${fn}(${args.map(a => JSON.stringify(a)).join(', ')})`);
+  if (cfg.mode === 'zones') return zonesMain(win, call);
   let fresh = 0, n = 0;
   for (const job of cfg.jobs) {
     n++;
@@ -59,6 +63,44 @@ async function main() {
     }
   }
   console.log(`готово: ${fresh} новых`);
+}
+
+/** Зоны по вариантам дрожания → кэш; с листами — вырезки full всех серий по линиям (посчитанное раньше — только full, кэш не трогаем). */
+async function zonesMain(win, call) {
+  const tiles = {}, t0 = Date.now();
+  let fresh = 0, n = 0;
+  fs.mkdirSync(cfg.zonesDir, {recursive: true});
+  for (const job of cfg.jobs) {
+    n++;
+    const f = path.join(cfg.zonesDir, `${job.sha}.json`);
+    let old = null;
+    try { old = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { /* нет или битый — пересчёт */ }
+    const cached = old && old.key === job.key;
+    if (cached && !cfg.sheetsDir) continue;
+    try {
+      const {w, h} = await call('load', fs.readFileSync(job.file).toString('base64'), path.basename(job.file));
+      const variants = B.zoneVariants(w, h, job.id).filter(v => !cached || v.id === 'full');
+      const r = await call('zones', variants, job.pose, {s: cfg.sheetsDir ? job.s : null, label: job.date});
+      await call('free');
+      if (!cached) {
+        fs.writeFileSync(f, JSON.stringify({key: job.key, id: job.id, sha: job.sha, pose: job.pose, date: job.date, variants: r.variants}));
+        fresh++;
+      }
+      for (const t of r.tiles) { const line = B.lineOf(job.pose, t.id); if (line) (tiles[line] = tiles[line] || []).push(t.b64); }
+      console.log(`${n}/${cfg.jobs.length} ${job.id}${cached ? ' (кэш)' : ''}`);
+    } catch (e) {
+      console.log(`ОШИБКА ${job.id}: ${e.message}`);
+      await win.loadFile(path.join(__dirname, 'detect.html'));
+    }
+  }
+  if (cfg.sheetsDir) {
+    fs.mkdirSync(cfg.sheetsDir, {recursive: true});
+    for (const [line, list] of Object.entries(tiles)) {
+      fs.writeFileSync(path.join(cfg.sheetsDir, `${line}.jpg`), Buffer.from(await call('sheet', list), 'base64'));
+      console.log(`лист ${line}: ${list.length} вырезок`);
+    }
+  }
+  console.log(`готово: ${fresh} новых, ${Math.round((Date.now() - t0) / 1000)} с`);
 }
 
 app.whenReady().then(main).catch(e => console.error(e)).finally(() => app.quit());
