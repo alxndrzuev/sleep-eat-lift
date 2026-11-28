@@ -208,6 +208,16 @@ test('refineContour: door-frame line just outside a low-contrast body edge (stro
   assert.strictEqual(bad.length, 0, `на раме: ${bad.slice(0, 3).map(p => p.x.toFixed(1) + ',' + p.y.toFixed(1)).join(' ')}`);
 });
 
+test('refineContour: darker line on the skin 4 px wide, 11 px inside the edge (jump ~45 % of the edge) → edge stays on the body or ok false', () => {
+  // правый край тела x 370 на y 300; полоса на коже x 355…359 (−22 по каналам: перепад ~38 против ~85 у края), y 240…360.
+  // Ближе к краю (6 px) полосу сливает с краем размытие σ 3 — там ошибки нет и без проверки
+  const o = {bar: {c: [203, 200, 193], x0: 355, x1: 359, y0: 240, y1: 360}};
+  const {out} = refine(o);
+  const bad = out.filter(p => p.ok === true && truth(o, p) > 1);
+  assert.strictEqual(bad.length, 0, `край на полосе: ${bad.slice(0, 3).map(p => p.x.toFixed(1) + ',' + p.y.toFixed(1)).join(' ')}`);
+  assert.ok(out.filter(p => p.ok === true).length >= 0.9 * out.length);
+});
+
 test('refineContour: body colour ≈ background (contrast < CONTRAST_MIN) → ok false', () => {
   // перепад «тело ↔ фон» 4.7 и 9 единиц RGB < 12 (в 4–8 px от размытого σ 3 края видно ~0.9 перепада); в других тестах — 85.6
   for (const body of [[228, 224, 218], [219, 216, 212]]) {
@@ -310,22 +320,28 @@ test('measure belly: torso depth 300 px; wrist in front at belly level → those
   near(m.v, 300, 1);
 });
 
-// корпус сбоку: толщина 300 (x 350…650) в полосе живота y 550…802 (0.50…0.78 шея–таз), выше y 450 — грудь, ниже y 850 — ягодицы: 400
-const SIDE_BODY = [[300, 100], [650, 100], [650, 450], [650, 850], [650, 1000], [250, 1000], [250, 850], [350, 850], [350, 450], [300, 450]];
+// корпус сбоку: спина x 350, перед наклонный x 650 + 0.2·(y − 450) на y 450…850 → толщина 300 + 0.2·(y − 450); полоса живота —
+// y 550…802 (0.50…0.78 шея–таз): средняя 300 + 0.2·226 = 345.2 (полоса сдвинется — среднее тоже); выше — грудь, ниже — ягодицы
+const SIDE_BODY = [[300, 100], [650, 100], [650, 450], [730, 850], [730, 1000], [250, 1000], [250, 850], [350, 850], [350, 450], [300, 450]];
 const SIDE_KP = {w: 1000, h: 1200, neck: [500, 100], root: [500, 1000], j: {}};
+const SIDE_V = 300 + 0.2 * (676 - 450);
+const weakFront = (...ys) => dense(SIDE_BODY, 2).map(p => Object.assign(p, p.x > 500 && ys.some(([a, b]) => p.y >= a && p.y <= b) ? {ok: false} : {}));
 
-test('measure belly: mean depth over 0.50…0.78 neck→root — chest above and glutes below (thicker) do not count', () => {
+test('measure belly: mean depth over exactly 0.50…0.78 neck→root (sloped front pins both bounds) — chest and glutes do not count', () => {
   const m = meas('belly', dense(SIDE_BODY, 2), SIDE_KP);
   assert.strictEqual(m.why, null);
-  near(m.v, 300, 1);
+  near(m.v, SIDE_V, 0.5);
 });
 
-test('measure belly: uncertain front edge on 30 % of the band → mean of the rest; on 50 % → "край"', () => {
-  const weak = (a, b) => dense(SIDE_BODY, 2).map(p => Object.assign(p, p.x === 650 && p.y >= a && p.y <= b ? {ok: false} : {}));
-  const m = meas('belly', weak(550, 625), SIDE_KP);
+test('measure belly: uncertain front edge on 10 % of the band → those rows interpolated from confident neighbours, mean unchanged', () => {
+  const m = meas('belly', weakFront([600, 625]), SIDE_KP);
   assert.strictEqual(m.why, null);
-  near(m.v, 300, 1);
-  assert.deepStrictEqual(meas('belly', weak(550, 676), SIDE_KP), {v: null, why: 'край'});
+  near(m.v, SIDE_V, 0.5);
+});
+
+test('measure belly: uncertain run longer than 15 % of the band, or > 25 % of rows in short runs → "край"', () => {
+  assert.deepStrictEqual(meas('belly', weakFront([600, 651]), SIDE_KP), {v: null, why: 'край'});
+  assert.deepStrictEqual(meas('belly', weakFront([560, 585], [610, 635], [660, 685], [710, 735]), SIDE_KP), {v: null, why: 'край'});
 });
 
 test('measure: extreme point on ok:false edge → v null, why "край"', () => {
@@ -429,10 +445,20 @@ test('measure arm: torso merged below the arm at the shoulder end (armpit inside
 const BULGE = [[380, 350], [530, 350], [550, 340], [570, 350], [720, 350], [720, 450], [380, 450]];
 const weakTop = (a, b) => dense(BULGE, 2).map(p => Object.assign(p, p.y < 355 && p.x >= a && p.x <= b ? {ok: false} : {}));
 
-test('measure arm: uncertain edge over the widest sections (< 40 % of them) → measured from the confident ones', () => {
-  const m = meas('arm_r', weakTop(530, 570), ARM_KP);
+test('measure arm: uncertain edge over the widest sections → "край" (the percentile could sit there)', () => {
+  assert.deepStrictEqual(meas('arm_r', weakTop(530, 570), ARM_KP), {v: null, why: 'край'});
+});
+
+test('measure arm: uncertain edge only on narrow sections → measured, same value as with a confident edge', () => {
+  const m = meas('arm_r', weakTop(476, 500), ARM_KP), all = meas('arm_r', weakTop(0, -1), ARM_KP);
   assert.strictEqual(m.why, null);
-  assert.ok(m.v >= 100 && m.v <= 110, `v ${m.v}`);
+  assert.ok(all.v > 100 && all.v <= 110, `v ${all.v}`);
+  near(m.v, all.v, 1e-9);
+});
+
+test('measure arm: free part shorter than 20 % of the band (torso merged up to x 540, forearm from x 565) → "край"', () => {
+  const poly = [[300, 350], [565, 350], [565, 150], [720, 150], [720, 450], [540, 450], [540, 700], [300, 700]];
+  assert.deepStrictEqual(meas('arm_r', dense(poly, 2), ARM_KP), {v: null, why: 'край'});
 });
 
 test('measure arm: uncertain edge over more than 40 % of the sections → "край"', () => {

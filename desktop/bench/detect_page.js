@@ -89,7 +89,7 @@
 
   /**
    * Замеры зон по вариантам дрожания [{id, box?, side?, mirror?}] (scripts/photos_bench_lib.js zoneVariants) снимка позы pose →
-   * {variants: {вариант: {зона: {v, why, vMask, ms}}}, tiles: [{id, b64}]}; px снимка (срез и зеркало — без масштаба).
+   * {variants: {вариант: {зона: {v, why, vMask, ms, weak}}}, tiles: [{id, b64}]} (weak — доля неуверенных строк замера); px снимка (срез и зеркало — без масштаба).
    * opts.s — масштаб снимка для листа (вырезки только у full); без него листа нет; opts.tile — масштаб вырезки (по умолчанию 0.25).
    * ms — время zoneContours.
    * opts.dump — ещё dump[вариант] = {kp, w, h, poly (контур маски), zones: {зона: {roi, x, y, ok, fix}}} для разбора замеров без снимка.
@@ -111,7 +111,9 @@
         const t0 = performance.now(), zc = kp ? PhotosApp.zoneContours(c, kp, mask, vp) : null, ms = Math.round(performance.now() - t0), res = {};
         for (const id of PhotosZones.zonesFor(vp)) {
           const z = zc && zc[id];
-          res[id] = z ? {v: rnd(z.meas.v), why: z.meas.why, vMask: rnd(z.measMask.v), ms} : {v: null, why: kp ? "обрезано" : "нет фигуры", vMask: null, ms};
+          const dbg = {};                                             // доля неуверенных строк замера
+          if (z && z.pts) PhotosZones.measure(id, z.pts, kp, z.roi, dbg);
+          res[id] = z ? {v: rnd(z.meas.v), why: z.meas.why, vMask: rnd(z.measMask.v), ms, weak: rnd(dbg.weak)} : {v: null, why: kp ? "обрезано" : "нет фигуры", vMask: null, ms};
           if (z && v.id === "full" && opts.s) { const b64 = tile(c, id, kp, z, opts.s, opts.label, opts.tile); if (b64) tiles.push({id, b64}); }
         }
         out[v.id] = res;

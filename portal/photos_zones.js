@@ -21,6 +21,7 @@
   const DT = 0.5, SIGMA = 1.5;                                        // шаг профиля вдоль нормали и его сглаживание (гаусс), px снимка
   const MED_WIN = 3;                                                  // полуокно скользящей медианы смещений (окно 7)
   const TAN = 3;                                                      // касательная — по точкам ±3 (на ±1 нормаль ходит по ступенькам маски)
+  const DEEP = 16;                                                    // цвет тела — ещё на 16 px глубже полосы поиска
   const PEAK_MIN = 0.2;                                               // пик перепада в счёт, если он не слабее 20 % сильнейшего в полосе
   const SIDE = [4, 8];                                                // перепад: средний цвет в 4–8 px внутрь и наружу от края
 
@@ -135,12 +136,15 @@
   /**
    * Уточнение края по снимку: для каждой точки контура poly ([x, y], px снимка) — профиль цвета вдоль нормали наружу
    * (нормаль — к касательной по точкам ±3) в полосе ±SEARCH·корпус (шаг 0.5 px, билинейно, сглаживание гауссом σ 1.5 px);
-   * край — первый изнутри пик |d/dt RGB| (не слабее PEAK_MIN от наибольшего), у которого цвет в 4–8 px внутрь ближе к цвету тела
-   * (средний в глубине полосы), чем снаружи, а перепад ≥ CONTRAST_MIN (рама, тень на стене — дальше; такого пика нет — неуверенно),
+   * край — первый изнутри пик |d/dt RGB| (не слабее PEAK_MIN от наибольшего, не у конца полосы), у которого цвет в 4–8 px внутрь
+   * (и в 1–4 px) ближе к цвету тела (медиана в глубине: начало полосы и ещё DEEP px внутрь), чем снаружи, перепад ≥ CONTRAST_MIN, а на 4–16 px наружу цвет
+   * к цвету внутренней стороны не возвращается
+   * (линия на коже — не край; рама, тень на стене — дальше от тела; такого пика нет — неуверенно),
    * с уточнением параболой; уверенность — перепад среднего цвета в 4–8 px по обе стороны края ≥ CONTRAST_MIN.
    * pix = {x0, y0, w, h, data: RGBA} — прямоугольник снимка. → [{x, y, ok}]: ok true — край найден;
    * false — слабый перепад или пик у края полосы (точка как была) либо выброс против соседей (точка — по медиане соседей
-   * от сглаженного контура, без ступенек маски; уверенных в окне ±3 — не меньше 4: ещё fix true — замер по ней можно);
+   * от сглаженного контура, без ступенек маски; уверенных соседей в окне ±3, кроме самой точки, — не меньше 4 из 6: ещё fix true —
+   * замер по ней можно);
    * null — полоса не помещается в pix (точка как была).
    */
   function refineContour(pix, poly, kp) {
@@ -153,6 +157,7 @@
     for (let i = 0; i < ker.length; i++) ker[i] /= ks;
     const E = Math.max(M + 1, Math.ceil(SIDE[1] / DT)), NS = 2 * (K + E) + 1, ext = (K + E) * DT;  // запас: сглаживание, производная, перепад
     const raw = new Float64Array(3 * NS), sm = new Float64Array(3 * NS), g = new Float64Array(2 * K + 1);
+    const ND = Math.ceil(DEEP / DT), deep = [0, 1, 2].map(() => new Float64Array(E + ND));
     const T = new Float64Array(n), NX = new Float64Array(n), NY = new Float64Array(n), st = new Int8Array(n);  // st: 0 вне, 1 край, 2 неуверенно
     let area = 0;                                                     // знак площади → куда «наружу»
     for (let i = 0; i < n; i++) { const a = poly[i], b = poly[(i + 1) % n]; area += a[0] * b[1] - b[0] * a[1]; }
@@ -185,21 +190,40 @@
         g[k] = Math.hypot(dr, dg, db) / (2 * DT);
         if (g[k] > g[kmax]) kmax = k;
       }
-      // край тела: внутри от него — цвет тела (как в глубине полосы), снаружи — нет, и перепад не меньше CONTRAST_MIN. Рама двери,
-      // тень на стене рядом с телом — дальше от тела, чем его край: берём первый такой пик изнутри, а не сильнейший.
-      let br = 0, bg = 0, bb = 0;
-      for (let s = 0; s < E; s++) { br += raw[s * 3]; bg += raw[s * 3 + 1]; bb += raw[s * 3 + 2]; }
-      br /= E; bg /= E; bb /= E;
+      // край тела: внутри от него — цвет тела (как в глубине полосы), снаружи (4–8 px и дальше до 16 px) — нет, перепад не меньше
+      // CONTRAST_MIN. Рама двери, тень на стене рядом с телом — дальше от тела, чем его край: берём первый такой пик изнутри.
+      // цвет тела — медиана по каналам в глубине: от начала полосы ещё на DEEP px внутрь (полоска на коже его не сдвинет)
+      let nd = 0;
+      for (let s = 0; s < E; s++) { for (let c = 0; c < 3; c++) deep[c][nd] = raw[s * 3 + c]; nd++; }
+      for (let d = 1; d <= ND; d++, nd++) {
+        const t = -ext - d * DT, u = p[0] + t * nx - x0 - 0.5, v = p[1] + t * ny - y0 - 0.5;
+        const ix = Math.max(0, Math.min(Math.floor(u), w - 2)), iy = Math.max(0, Math.min(Math.floor(v), h - 2)), fx = Math.max(0, Math.min(1, u - ix)), fy = Math.max(0, Math.min(1, v - iy));
+        const q = (iy * w + ix) * 4, q2 = q + w * 4;
+        for (let c = 0; c < 3; c++)
+          deep[c][nd] = (data[q + c] * (1 - fx) + data[q + 4 + c] * fx) * (1 - fy) + (data[q2 + c] * (1 - fx) + data[q2 + 4 + c] * fx) * fy;
+      }
+      const md = c => { const a = deep[c].slice(0, nd).sort(); return a[nd >> 1]; };
+      const br = md(0), bg = md(1), bb = md(2);
       const lo = Math.ceil(SIDE[0] / DT), hi = Math.floor(SIDE[1] / DT);
-      const sideOf = (s0, sg1) => { let r = 0, gg = 0, b = 0;
-        for (let j = lo; j <= hi; j++) { const q = Math.max(0, Math.min(NS - 1, s0 + sg1 * j)) * 3; r += raw[q]; gg += raw[q + 1]; b += raw[q + 2]; }
-        const c = hi - lo + 1; return [r / c, gg / c, b / c]; };
+      const mean = (s0, j0, j1) => { let r = 0, gg = 0, b = 0;            // средний цвет отсчётов s0 + j0…j1 (за полосой — крайний)
+        for (let j = j0; j <= j1; j++) { const q = Math.max(0, Math.min(NS - 1, s0 + j)) * 3; r += raw[q]; gg += raw[q + 1]; b += raw[q + 2]; }
+        const c = j1 - j0 + 1; return [r / c, gg / c, b / c]; };
       const far = c => Math.hypot(c[0] - br, c[1] - bg, c[2] - bb);
       let kb = -1;
       for (let k = 0; k <= 2 * K && kb < 0; k++) {                    // изнутри наружу: первый пик, где тело внутри, а снаружи — нет
         if ((k > 0 && g[k] < g[k - 1]) || (k < 2 * K && g[k] <= g[k + 1]) || g[k] < PEAK_MIN * g[kmax]) continue;
-        const a = sideOf(k + E, -1), b = sideOf(k + E, 1);
-        if (far(a) < far(b) && Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) >= CONTRAST_MIN) kb = k;
+        if (Math.abs(k * DT - R) >= R - 2) continue;                  // пик у конца полосы — не край (и не конец поиска)
+        const s0 = k + E, a = mean(s0, -hi, -lo), b = mean(s0, lo, hi), fa = far(a), j1 = Math.round(1 / DT);
+        if (!(fa < far(b) && Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) >= CONTRAST_MIN)) continue;
+        if (far(mean(s0, -lo, -j1)) >= far(mean(s0, j1, lo))) continue;  // и вплотную (1–4 px): внутри ближе к телу, чем снаружи
+        // и на 4–16 px наружу цвет нигде не возвращается к цвету внутренней стороны: линия на коже (тату, складка, резкая тень
+        // мышцы) — «кожа → линия → кожа»
+        let back = false;
+        for (let j = lo; j <= 2 * hi && !back; j++) {
+          const q = Math.max(M, Math.min(NS - M - 1, s0 + j)) * 3;
+          back = Math.hypot(sm[q] - a[0], sm[q + 1] - a[1], sm[q + 2] - a[2]) < CONTRAST_MIN / 2;
+        }
+        if (!back) kb = k;
       }
       const body = kb >= 0;
       if (!body) kb = kmax;
@@ -244,7 +268,7 @@
     for (let i = 0; i < n; i++) {
       if (st[i] !== 1 || Math.abs(Ev[i] - med[i]) <= lim) continue;
       out[i].x = BX[i] + med[i] * NX[i]; out[i].y = BY[i] + med[i] * NY[i]; out[i].ok = false;
-      if (cnt[i] > hw) out[i].fix = true;                             // замена — по большинству уверенных соседей: по ней можно мерить
+      if (cnt[i] - 1 > hw) out[i].fix = true;                         // уверенных соседей (без самой точки) — больше половины из 2·hw: по замене можно мерить
     }
     return out;
   }
@@ -256,7 +280,9 @@
   const TOP = 5;                                                      // рука: v — среднее 5 сечений; меньше 5 строк — нет замера
   const TOUCH = 2;                                                    // контур в 2 px от края кадра — «касается»
   const ARM_Q = 0.8;                                                  // рука: v — 5 сечений вокруг 80-го процентиля ширины (не максимум: устойчив к сбоям края)
-  const GOOD = 0.6;                                                   // строк/сечений с уверенными концами — не меньше 60 %, иначе «край»
+  const GOOD = 0.6;                                                   // рука: сечений с уверенными концами — не меньше 60 %, иначе «край»
+  const WEAK_MAX = 0.25, WEAK_RUN = 0.15;                             // плечи, живот: неуверенных строк — не больше 25 %, подряд — не дольше 15 % полосы
+  const RUN_MIN = 0.2;                                                // рука: свободная часть короче 20 % полосы — «край»
   const SLOPE = 1, SLOPE_D = 0.01;                                    // рука: конец сечения круче 45° (наклон по соседям ±1 % корпуса) — не свободная рука
 
   /**
@@ -286,14 +312,16 @@
 
   /**
    * Замер зоны, px снимка: поворот точек на frame.angle вокруг frame.center, затем строки/сечения шагом 1 px;
-   * в счёт — строки с уверенными концами (не меньше GOOD от всех, иначе «край»). Отрезок строки: shoulders — от левой до правой точки
-   * контура, arm и belly — содержащий точку оси. v: shoulders, belly — средняя ширина строк полосы (не максимум: он садится на край
-   * полосы — руки, ягодицы, кисть); arm — только сечения свободной руки (freeRun: нет их — «край»), среднее 5 сечений вокруг
-   * ARM_Q-го процентиля ширины.
+   * строка неуверенная, если её конец на неуверенном ребре (ok false, кроме выбросов, заменённых по соседям, — fix). Отрезок строки:
+   * shoulders — от левой до правой точки контура, arm и belly — содержащий точку оси.
+   * v: shoulders, belly — средняя ширина всех строк полосы (не максимум: он садится на край полосы — руки, ягодицы, кисть), ширина
+   * неуверенной — линейно по ближайшим уверенным; неуверенных > WEAK_MAX или подряд > WEAK_RUN полосы — «край».
+   * arm — только сечения свободной руки (freeRun: нет их или короче RUN_MIN полосы — «край»), среднее 5 сечений вокруг ARM_Q-го
+   * процентиля ширины среди всех; неуверенное сечение не уже самого узкого из этих 5 или уверенных < GOOD — «край».
    * pts = [{x, y, ok}] (refineContour). Нет замера: why «обрезано» — полоса за roi/кадром, контур касается края кадра,
-   * конец строки в непроверенном месте (ok null) или меньше 5 строк; «край» — больше 40 % строк кончаются на неуверенном ребре
-   * (ok false, кроме выбросов, заменённых по соседям, — fix).
-   * dbg — необязательно, для листов проверочного набора: dbg.segs = [[x0, y0, x1, y1]] — отрезки замера в px снимка.
+   * конец строки в непроверенном месте (ok null) или меньше 5 строк.
+   * dbg — необязательно, для проверочного набора: dbg.segs = [[x0, y0, x1, y1]] — отрезки замера в px снимка, dbg.weak — доля
+   * неуверенных строк.
    */
   function measure(id, pts, kp, roi, dbg) {
     const NO = why => ({v: null, why}), f = frame(id, kp), L = torsoOf(kp), n = pts ? pts.length : 0;
@@ -332,7 +360,7 @@
     if (k === "arm") {                                                // рука — только свободная часть, без предплечья, корпуса и скруглений
       if (rows.filter(r => r.v >= lo && r.v <= hi + 1e-9).length < TOP) return NO("обрезано");
       rows = freeRun(rows, ext, (lo + hi) / 2).filter(r => r.v >= lo && r.v <= hi + 1e-9);
-      if (rows.length < TOP) return NO("край");
+      if (rows.length < TOP || rows.length < RUN_MIN * (hi - lo)) return NO("край");   // свободной руки почти нет — мерить нечего
     }
     if (rows.length < TOP) return NO("обрезано");
     // прямоугольник полосы (повёрнутые координаты): вдоль — рассчитанный диапазон, поперёк — по найденным отрезкам
@@ -349,24 +377,49 @@
       if (q[0] >= rx[0] && q[0] <= rx[1] && q[1] >= ry[0] && q[1] <= ry[1] &&
           (x <= TOUCH || y <= TOUCH || x >= kp.w - TOUCH || y >= kp.h - TOUCH)) return NO("обрезано");
     }
-    // строки/сечения с уверенными концами (не меньше GOOD, иначе «край»); конец в непроверенном месте (ok null) — «обрезано»
+    // конец строки в непроверенном месте (ok null) — «обрезано»; на неуверенном ребре (ok false, не fix) — строка неуверенная (weak)
     let cut = false;
-    const good = rows.filter(r => {
-      let g = true;
-      for (const e of r.s) for (const p of [pts[e.i], pts[(e.i + 1) % n]]) { if (p.ok === null) cut = true; else if (p.ok === false && !p.fix) g = false; }
-      return g;
-    });
+    for (const r of rows) {
+      r.weak = false;
+      for (const e of r.s) for (const p of [pts[e.i], pts[(e.i + 1) % n]]) { if (p.ok === null) cut = true; else if (p.ok === false && !p.fix) r.weak = true; }
+    }
     if (cut) return NO("обрезано");
-    if (good.length < GOOD * rows.length || good.length < TOP) return NO("край");
+    const nw = rows.filter(r => r.weak).length;
+    if (dbg) dbg.weak = nw / rows.length;
     const seg = r => { const a = dim === 1 ? inv(r.o0, r.v) : inv(r.v, r.o0), b = dim === 1 ? inv(r.o1, r.v) : inv(r.v, r.o1); return [a[0], a[1], b[0], b[1]]; };
-    let sel = good;
-    if (k === "arm") {                                                // рука: 5 сечений вокруг ARM_Q-го процентиля ширины
-      good.sort((p, q) => q.w - p.w);
-      const j = Math.max(0, Math.min(good.length - TOP, Math.round((1 - ARM_Q) * (good.length - 1)) - (TOP >> 1)));
-      sel = good.slice(j, j + TOP);
+    if (k === "arm") {
+      // рука: окно из 5 сечений вокруг ARM_Q-го процентиля ширины — среди всех сечений; неуверенное сечение не уже самого узкого
+      // в окне (могло бы стоять в окне или выше) → «край»; неуверенные узкие на замер не влияют. Уверенных меньше GOOD — «край»
+      if (rows.length - nw < GOOD * rows.length) return NO("край");
+      const all = rows.slice().sort((p, q) => q.w - p.w);
+      const j = Math.max(0, Math.min(all.length - TOP, Math.round((1 - ARM_Q) * (all.length - 1)) - (TOP >> 1))), sel = all.slice(j, j + TOP);
       if (dbg) dbg.segs = sel.map(seg);
-    } else if (dbg) dbg.segs = good.filter((r, i) => i % 15 === 0).map(seg);   // плечи, живот: средняя ширина полосы
-    const v = sel.reduce((a, r) => a + r.w, 0) / sel.length;
+      const wmin = sel[sel.length - 1].w;
+      if (all.some(r => r.weak && r.w >= wmin)) return NO("край");
+      return {v: sel.reduce((a, r) => a + r.w, 0) / TOP, why: null};
+    }
+    // плечи, живот: средняя ширина всех строк полосы; ширина неуверенной строки — по ближайшим уверенным строкам (линейно по v).
+    // Неуверенных больше WEAK_MAX или подряд дольше WEAK_RUN полосы — «край»
+    if (nw > WEAK_MAX * rows.length || rows.length - nw < TOP) return NO("край");
+    let run = 0, from = null;
+    for (const r of rows) {
+      if (!r.weak) { from = null; continue; }
+      if (from === null) from = r.v;
+      run = Math.max(run, r.v - from + 1);
+    }
+    if (run > WEAK_RUN * (hi - lo)) return NO("край");
+    let sum = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r.weak) { sum += r.w; continue; }
+      let a = i - 1, b = i + 1;
+      while (a >= 0 && rows[a].weak) a--;
+      while (b < rows.length && rows[b].weak) b++;
+      const A = a >= 0 ? rows[a] : null, Bq = b < rows.length ? rows[b] : null;
+      sum += !A ? Bq.w : !Bq ? A.w : A.w + (Bq.w - A.w) * (r.v - A.v) / (Bq.v - A.v);
+    }
+    if (dbg) dbg.segs = rows.filter((r, i) => i % 15 === 0 && !r.weak).map(seg);
+    const v = sum / rows.length;
     return v > 0 ? {v, why: null} : NO("обрезано");
   }
 
@@ -429,8 +482,8 @@
   }
 
   // ---- ряды замеров, шум, перевод в мм, график ----
-  // нижняя граница шума, px шаблона (≈ 3 / 2 / 3 мм при росте 184): не меньше p90 повторяемости проверочного набора
-  // (28.11.2026, 65 своих снимков: плечи 1.3, рука 1.6, живот 1.2 мм ≈ 3.0 / 3.7 / 2.8 px — ниже границ, границы прежние)
+  // нижняя граница шума, px шаблона: не меньше p90 повторяемости по проверочному набору (scripts/photos_bench.js eval; на 28.11.2026
+  // p90 ниже этих границ — границы прежние)
   const NOISE_FLOOR = {shoulders: 7, arm: 5, belly: 7};
   const LINES = [
     {id: "shoulders_front", zone: "shoulders", poses: ["front"], name: "Ширина по дельтам, спереди"},

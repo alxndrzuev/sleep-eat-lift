@@ -461,8 +461,10 @@ function evaluateZones(records, opts = {}) {
     const list = recs.filter(r => line.poses.includes(r.pose));
     if (!list.length) continue;
     const all = [], by = {};
-    let pairs = 0, missing = 0;
+    let pairs = 0, missing = 0, meas = 0, weak10 = 0;
     for (const r of list) {
+      for (const vr of Object.values(r.variants)) for (const [zid, m] of Object.entries(vr || {}))
+        if (Z.kind(zid) === line.zone && fin(m)) { meas++; if (m.weak > 0.1) weak10++; }
       const full = r.variants.full, s = scale(r), zids = Z.zonesFor(r.pose).filter(z => Z.kind(z) === line.zone);
       for (const v of ZONE_VARIANTS.slice(1)) for (const zid of zids) {
         pairs++;
@@ -489,6 +491,7 @@ function evaluateZones(records, opts = {}) {
     const dates = key => new Set(ser(key).map(p => p.date)), common = new Set(ser('v', true).map(p => p.date));
     const only = key => [...dates(key)].filter(d => !common.has(d)).length;
     lines[line.id] = {name: line.name, zone: line.zone,
+      weak: {meas, over10: weak10},
       repeat: {pairs, n: all.length, missing, median: r1(median(all)), p90: r1(pct(all, 0.9)),
                byVariant: Object.fromEntries(Object.entries(by).map(([v, a]) => [v, r1(pct(a, 0.9))]))},
       noise: {n: nv.n, rough: nv.rough, sigma: nv.sigma === null ? null : r1(nv.sigma),
@@ -509,10 +512,10 @@ function reportZones(s) {
   const L = ['## Зоны: повторяемость (тот же снимок: срез ±3 % ×2, поиск 920 и 1126, зеркало — против full)', '',
     `Снимков с зонами: ${s.photos}; единицы: ${u === 'мм' ? `мм (рост — ${s.heightFrom})` : '% от замера full (роста нет — eval --height-cm N)'}` +
     (s.ms.median !== null ? `; время зон full: медиана ${s.ms.median} мс, p90 ${s.ms.p90} мс` : ''), '',
-    `| линия | пар | с замером | без замера (или масштаба) | медиана, ${u} | p90, ${u} | p90 по вариантам, ${u} |`, '|---|---|---|---|---|---|---|'];
+    `| линия | пар | с замером | без замера (или масштаба) | медиана, ${u} | p90, ${u} | p90 по вариантам, ${u} | замеров с > 10 % неуверенных строк |`, '|---|---|---|---|---|---|---|---|'];
   for (const [, l] of lines) {
-    const r = l.repeat, P = r.pairs ? `${Math.round(100 * r.missing / r.pairs)} %` : '—';
-    L.push(`| ${l.name} | ${r.pairs} | ${r.n} | ${P} | ${d(r.median)} | ${d(r.p90)} | ${Object.entries(r.byVariant).map(([v, x]) => `${v} ${x}`).join(' · ') || '—'} |`);
+    const r = l.repeat, P = r.pairs ? `${Math.round(100 * r.missing / r.pairs)} %` : '—', w = l.weak || {meas: 0, over10: 0};
+    L.push(`| ${l.name} | ${r.pairs} | ${r.n} | ${P} | ${d(r.median)} | ${d(r.p90)} | ${Object.entries(r.byVariant).map(([v, x]) => `${v} ${x}`).join(' · ') || '—'} | ${w.over10} из ${w.meas} |`);
   }
   L.push('', '## Зоны: шум по сериям (full, разброс вокруг тренда, 1.4826 · MAD, без нижней границы)', '',
     '| линия | серий | σ, px шаблона | σ, мм | граница в приложении, px |', '|---|---|---|---|---|');

@@ -298,6 +298,16 @@ test('zone jitter variants: full, two crops within ±3 %, two detection sizes, m
   assert.strictEqual(B.lineOf('side', 'shoulders'), null);
 });
 
+test('evaluateZones / reportZones: measurements with > 10 % uncertain rows counted per line', () => {
+  const {records, index, s} = repeatFixture();
+  const rs = JSON.parse(J(records)), sh = rs.filter(r => r.pose === 'front');
+  sh[0].variants.full.shoulders.weak = 0.2; sh[0].variants.crop1.shoulders.weak = 0.1; sh[1].variants.full.shoulders.weak = 0.11;
+  const e = B.evaluateZones(rs, {index, heightCm: 172, s}), w = e.lines.shoulders_front.weak;
+  assert.strictEqual(w.over10, 2);                                           // 0.1 — не больше 10 %
+  assert.ok(w.meas >= 3);
+  assert.match(B.reportZones(e), new RegExp(`\\| 2 из ${w.meas} \\|`));
+});
+
 test('evaluateZones: repeatability median/p90 per line in mm with height, % without', () => {
   const {records, index, s} = repeatFixture();
   // рост 172 см: 1 px шаблона = 0.4 мм; s = 0.5 → 1 px снимка = 0.2 мм
