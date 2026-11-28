@@ -279,7 +279,7 @@ const meas = (id, pts, kp) => js(`PhotosZones.measure(${JSON.stringify(id)}, ${J
 const BODY = [[300, 100], [700, 100], [700, 300], [760, 300], [760, 700], [700, 700], [700, 1000], [300, 1000], [300, 700], [240, 700], [240, 300], [300, 300]];
 const KPS = {w: 1000, h: 1200, neck: [500, 100], root: [500, 1000], j: {sl: [270, 310], sr: [730, 310]}};
 
-test('measure shoulders: torso 400 px wide with arms → widest band row = 520 px', () => {
+test('measure shoulders: torso 400 px wide with arms → band row width = 520 px', () => {
   const m = meas('shoulders', dense(BODY), KPS);
   assert.strictEqual(m.why, null);
   near(m.v, 520, 0.5);
@@ -308,6 +308,24 @@ test('measure belly: torso depth 300 px; wrist in front at belly level → those
   const m = meas('belly', dense(poly), kp);
   assert.strictEqual(m.why, null);
   near(m.v, 300, 1);
+});
+
+// корпус сбоку: толщина 300 (x 350…650) в полосе живота y 550…802 (0.50…0.78 шея–таз), выше y 450 — грудь, ниже y 850 — ягодицы: 400
+const SIDE_BODY = [[300, 100], [650, 100], [650, 450], [650, 850], [650, 1000], [250, 1000], [250, 850], [350, 850], [350, 450], [300, 450]];
+const SIDE_KP = {w: 1000, h: 1200, neck: [500, 100], root: [500, 1000], j: {}};
+
+test('measure belly: mean depth over 0.50…0.78 neck→root — chest above and glutes below (thicker) do not count', () => {
+  const m = meas('belly', dense(SIDE_BODY, 2), SIDE_KP);
+  assert.strictEqual(m.why, null);
+  near(m.v, 300, 1);
+});
+
+test('measure belly: uncertain front edge on 30 % of the band → mean of the rest; on 50 % → "край"', () => {
+  const weak = (a, b) => dense(SIDE_BODY, 2).map(p => Object.assign(p, p.x === 650 && p.y >= a && p.y <= b ? {ok: false} : {}));
+  const m = meas('belly', weak(550, 625), SIDE_KP);
+  assert.strictEqual(m.why, null);
+  near(m.v, 300, 1);
+  assert.deepStrictEqual(meas('belly', weak(550, 676), SIDE_KP), {v: null, why: 'край'});
 });
 
 test('measure: extreme point on ok:false edge → v null, why "край"', () => {
@@ -369,12 +387,12 @@ test('contourInCrop: ≤ 400 points, gaps marked -1, -1', () => {
 });
 
 // ── полосы замера: сужающиеся контуры, где верна только своя полоса и своё «среднее 5 наибольших» ──
-test('measure shoulders: band starts at the shoulder line and runs 0.30·torso down; v = mean of the 5 widest rows', () => {
-  const half = y => y <= 450 ? 200 + (y - 310) : 340 - (y - 450) * 140 / 130;       // пик ширины внутри полосы (y 310…580)
+test('measure shoulders: band 0.05…0.20·torso below the shoulder line (y 355…490); v = mean row width, wider arms below do not count', () => {
+  const half = y => y <= 450 ? 200 + (y - 310) : 340 - (y - 450) * 140 / 130;       // пик ширины у y 450; ниже y 590 — руки шире (400)
   const R = [[250, 150], [250, 400], [309, 400], [309, 200], [310, 200], [450, 340], [580, 200], [590, 200], [590, 400], [700, 400], [700, 150], [1000, 150]];
   const poly = [[350, 100], [650, 100], ...R.map(([y, h]) => [500 + h, y]), ...R.slice().reverse().map(([y, h]) => [500 - h, y])];  // голова сверху
-  const w = []; for (let y = 310; y <= 580; y++) w.push(2 * half(y));
-  const exp = w.sort((a, b) => b - a).slice(0, 5).reduce((a, b) => a + b) / 5;
+  const w = []; for (let y = 355; y <= 490; y++) w.push(2 * half(y));
+  const exp = w.reduce((a, b) => a + b) / w.length;
   const m = meas('shoulders', dense(poly), KPS);
   assert.strictEqual(m.why, null);
   near(m.v, exp, 0.5);

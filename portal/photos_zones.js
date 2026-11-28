@@ -249,12 +249,14 @@
     return out;
   }
 
-  const BAND = {shoulders: 0.30, arm: [0.25, 0.75], belly: [0.40, 0.95]};   // полосы замера: вниз от плеч, доли плеча–локтя, доли шея–таз
+  // полосы замера: плечи — доли корпуса вниз от линии плеч (дельты; ниже руки расходятся — ширина там про руки, не про плечи),
+  // рука — доли плечо–локоть, живот — доли шея–таз (под рёбрами до резинки трусов; ниже — ягодицы и кисть, выше — грудь)
+  const BAND = {shoulders: [0.05, 0.20], arm: [0.25, 0.75], belly: [0.50, 0.78]};
   const WRIST_SKIP = 0.06;                                            // строки живота вокруг запястья (доля корпуса) не в счёт
-  const TOP = 5;                                                      // v = среднее наибольших строк/сечений
+  const TOP = 5;                                                      // рука: v — среднее 5 сечений; меньше 5 строк — нет замера
   const TOUCH = 2;                                                    // контур в 2 px от края кадра — «касается»
   const ARM_Q = 0.8;                                                  // рука: v — 5 сечений вокруг 80-го процентиля ширины (не максимум: устойчив к сбоям края)
-  const GOOD = 0.6;                                                   // рука: сечений с уверенными концами — не меньше 60 %, иначе «край»
+  const GOOD = 0.6;                                                   // строк/сечений с уверенными концами — не меньше 60 %, иначе «край»
   const SLOPE = 1, SLOPE_D = 0.01;                                    // рука: конец сечения круче 45° (наклон по соседям ±1 % корпуса) — не свободная рука
 
   /**
@@ -284,12 +286,13 @@
 
   /**
    * Замер зоны, px снимка: поворот точек на frame.angle вокруг frame.center, затем строки/сечения шагом 1 px;
-   * v — среднее 5 наибольших ширин (shoulders — от левой до правой точки контура; arm, belly — отрезок, содержащий точку оси;
-   * arm — только сечения свободной руки, freeRun: нет их — «край»; из них — с уверенными концами, не меньше GOOD, иначе «край»,
-   * и v — среднее 5 сечений вокруг ARM_Q-го процентиля ширины).
+   * в счёт — строки с уверенными концами (не меньше GOOD от всех, иначе «край»). Отрезок строки: shoulders — от левой до правой точки
+   * контура, arm и belly — содержащий точку оси. v: shoulders, belly — средняя ширина строк полосы (не максимум: он садится на край
+   * полосы — руки, ягодицы, кисть); arm — только сечения свободной руки (freeRun: нет их — «край»), среднее 5 сечений вокруг
+   * ARM_Q-го процентиля ширины.
    * pts = [{x, y, ok}] (refineContour). Нет замера: why «обрезано» — полоса за roi/кадром, контур касается края кадра,
-   * край измерения не проверен (ok null) или меньше 5 строк; «край» — конец отрезка на неуверенном ребре (ok false, кроме
-   * выбросов, заменённых по соседям, — fix).
+   * конец строки в непроверенном месте (ok null) или меньше 5 строк; «край» — больше 40 % строк кончаются на неуверенном ребре
+   * (ok false, кроме выбросов, заменённых по соседям, — fix).
    * dbg — необязательно, для листов проверочного набора: dbg.segs = [[x0, y0, x1, y1]] — отрезки замера в px снимка.
    */
   function measure(id, pts, kp, roi, dbg) {
@@ -301,7 +304,7 @@
     const P = pts.map(p => rot(p.x, p.y)), A = rot(f.axis[0][0], f.axis[0][1]), B = rot(f.axis[1][0], f.axis[1][1]);
     // dim — по какой координате «строка» (1: y = v, пересечения по x; 0: x = v, пересечения по y); ap — координата оси, null — крайние точки
     let dim, lo, hi, ap = null, skip = null;
-    if (k === "shoulders") { dim = 1; lo = (A[1] + B[1]) / 2; hi = lo + BAND.shoulders * L; }
+    if (k === "shoulders") { dim = 1; lo = (A[1] + B[1]) / 2 + BAND.shoulders[0] * L; hi = (A[1] + B[1]) / 2 + BAND.shoulders[1] * L; }
     else if (k === "arm") { dim = 0; lo = A[0] + BAND.arm[0] * (B[0] - A[0]); hi = A[0] + BAND.arm[1] * (B[0] - A[0]); ap = (A[1] + B[1]) / 2; }
     else {
       dim = 1; lo = A[1] + BAND.belly[0] * L; hi = A[1] + BAND.belly[1] * L; ap = (A[0] + B[0]) / 2;
@@ -346,29 +349,24 @@
       if (q[0] >= rx[0] && q[0] <= rx[1] && q[1] >= ry[0] && q[1] <= ry[1] &&
           (x <= TOUCH || y <= TOUCH || x >= kp.w - TOUCH || y >= kp.h - TOUCH)) return NO("обрезано");
     }
-    if (k === "arm") {                                                // рука: сечения с уверенными концами, 5 вокруг ARM_Q-го процентиля ширины
-      let cut = false;
-      const good = rows.filter(r => {
-        let g = true;
-        for (const e of r.s) for (const p of [pts[e.i], pts[(e.i + 1) % n]]) { if (p.ok === null) cut = true; else if (p.ok === false && !p.fix) g = false; }
-        return g;
-      });
-      if (cut) return NO("обрезано");
-      if (good.length < GOOD * rows.length || good.length < TOP) return NO("край");
-      good.sort((p, q) => q.w - p.w);
-      const j = Math.max(0, Math.min(good.length - TOP, Math.round((1 - ARM_Q) * (good.length - 1)) - (TOP >> 1))), sel = good.slice(j, j + TOP);
-      if (dbg) dbg.segs = sel.map(r => { const a = inv(r.v, r.o0), b = inv(r.v, r.o1); return [a[0], a[1], b[0], b[1]]; });
-      return {v: sel.reduce((a, r) => a + r.w, 0) / TOP, why: null};
-    }
-    const top = rows.sort((p, q) => q.w - p.w).slice(0, TOP);
-    if (dbg) dbg.segs = top.map(r => { const a = dim === 1 ? inv(r.o0, r.v) : inv(r.v, r.o0), b = dim === 1 ? inv(r.o1, r.v) : inv(r.v, r.o1); return [a[0], a[1], b[0], b[1]]; });
-    let cut = false, weak = false;
-    for (const r of top) for (const e of r.s) for (const p of [pts[e.i], pts[(e.i + 1) % n]]) {
-      if (p.ok === null) cut = true; else if (p.ok === false && !p.fix) weak = true;
-    }
+    // строки/сечения с уверенными концами (не меньше GOOD, иначе «край»); конец в непроверенном месте (ok null) — «обрезано»
+    let cut = false;
+    const good = rows.filter(r => {
+      let g = true;
+      for (const e of r.s) for (const p of [pts[e.i], pts[(e.i + 1) % n]]) { if (p.ok === null) cut = true; else if (p.ok === false && !p.fix) g = false; }
+      return g;
+    });
     if (cut) return NO("обрезано");
-    if (weak) return NO("край");
-    const v = top.reduce((a, r) => a + r.w, 0) / TOP;
+    if (good.length < GOOD * rows.length || good.length < TOP) return NO("край");
+    const seg = r => { const a = dim === 1 ? inv(r.o0, r.v) : inv(r.v, r.o0), b = dim === 1 ? inv(r.o1, r.v) : inv(r.v, r.o1); return [a[0], a[1], b[0], b[1]]; };
+    let sel = good;
+    if (k === "arm") {                                                // рука: 5 сечений вокруг ARM_Q-го процентиля ширины
+      good.sort((p, q) => q.w - p.w);
+      const j = Math.max(0, Math.min(good.length - TOP, Math.round((1 - ARM_Q) * (good.length - 1)) - (TOP >> 1)));
+      sel = good.slice(j, j + TOP);
+      if (dbg) dbg.segs = sel.map(seg);
+    } else if (dbg) dbg.segs = good.filter((r, i) => i % 15 === 0).map(seg);   // плечи, живот: средняя ширина полосы
+    const v = sel.reduce((a, r) => a + r.w, 0) / sel.length;
     return v > 0 ? {v, why: null} : NO("обрезано");
   }
 
