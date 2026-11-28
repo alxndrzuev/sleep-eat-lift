@@ -290,7 +290,8 @@
     }
     if (cut) return NO("обрезано");
     if (weak) return NO("край");
-    return {v: top.reduce((a, r) => a + r.w, 0) / TOP, why: null};
+    const v = top.reduce((a, r) => a + r.w, 0) / TOP;
+    return v > 0 ? {v, why: null} : NO("обрезано");
   }
 
   /** Матрица вырезки для canvas.setTransform(a, b, c, d, e, f): снимок → вырезка; поворот на frame.angle, масштаб s, frame.center → ZONES[kind].at. */

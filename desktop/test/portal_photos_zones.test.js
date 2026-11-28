@@ -339,3 +339,40 @@ test('contourInCrop: ≤ 400 points, gaps marked -1, -1', () => {
   const inside = js(`PhotosZones.contourInCrop(${JSON.stringify(circle.map(p => [p[0] / 5 + 100, p[1] / 5 + 100]))}, ${JSON.stringify(m)}, 400, 400)`);
   assert.ok(inside.length / 2 <= 400 && !inside.includes(-1));
 });
+
+// ── полосы замера: сужающиеся контуры, где верна только своя полоса и своё «среднее 5 наибольших» ──
+test('measure shoulders: band starts at the shoulder line and runs 0.30·torso down; v = mean of the 5 widest rows', () => {
+  const half = y => y <= 450 ? 200 + (y - 310) : 340 - (y - 450) * 140 / 130;       // пик ширины внутри полосы (y 310…580)
+  const R = [[250, 150], [250, 400], [309, 400], [309, 200], [310, 200], [450, 340], [580, 200], [590, 200], [590, 400], [700, 400], [700, 150], [1000, 150]];
+  const poly = [[350, 100], [650, 100], ...R.map(([y, h]) => [500 + h, y]), ...R.slice().reverse().map(([y, h]) => [500 - h, y])];  // голова сверху
+  const w = []; for (let y = 310; y <= 580; y++) w.push(2 * half(y));
+  const exp = w.sort((a, b) => b - a).slice(0, 5).reduce((a, b) => a + b) / 5;
+  const m = meas('shoulders', dense(poly), KPS);
+  assert.strictEqual(m.why, null);
+  near(m.v, exp, 0.5);
+});
+
+test('measure arm: thickness grows along the humerus → v = mean of the 5 sections nearest t = 0.75', () => {
+  const a = 20 * Math.PI / 180, S = [400, 400], R = p => spin(p, a, S), th = u => 60 + 0.8 * u;
+  const top = [], bot = [];
+  for (let u = -50; u <= 350; u += 10) { top.push([400 + u, 400 - th(u) / 2]); bot.unshift([400 + u, 400 + th(u) / 2]); }
+  const kp = {w: 1000, h: 1200, neck: [500, 200], root: [500, 1100], j: {sr: S, er: R([701, 400])}};
+  const m = meas('arm_r', dense(top.concat(bot).map(R), 2), kp);                    // плечо–локоть 301 px: сечения u = 75.25 … 225.25
+  assert.strictEqual(m.why, null);
+  near(m.v, th((225.25 + 224.25 + 223.25 + 222.25 + 221.25) / 5), 0.5);
+});
+
+// рука вниз: плечо (400, 1000), локоть (400, 1400) → полоса y 1100…1300; контур кончается на y 1150 (ok true, от края кадра > 2 px)
+const DOWN = dense([[345, 950], [455, 950], [455, 1150], [345, 1150]]);
+const downKp = h => ({w: 1000, h, neck: [500, 200], root: [500, 1100], j: {sr: [400, 1000], er: [400, 1400]}});
+const measRoi = (kp, roi) => js(`PhotosZones.measure("arm_r", ${JSON.stringify(DOWN)}, ${JSON.stringify(kp)}, ${JSON.stringify(roi)})`);
+
+test('measure: band reaches past the photo border while the contour ends 50 px short of it → "обрезано"', () => {
+  assert.deepStrictEqual(measRoi(downKp(1200), null), {v: null, why: 'обрезано'});
+  near(measRoi(downKp(1600), null).v, 110, 1);                                       // контроль: кадр длиннее полосы
+});
+
+test('measure: band fits the photo but extends past roi → "обрезано"', () => {
+  assert.deepStrictEqual(measRoi(downKp(1600), {x: 0, y: 0, w: 1000, h: 1200}), {v: null, why: 'обрезано'});
+  near(measRoi(downKp(1600), {x: 0, y: 0, w: 1000, h: 1400}).v, 110, 1);
+});
