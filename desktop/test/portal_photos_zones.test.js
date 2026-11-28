@@ -362,6 +362,23 @@ test('measure arm: thickness grows along the humerus → v = mean of the 5 secti
   near(m.v, th((225.25 + 224.25 + 223.25 + 222.25 + 221.25) / 5), 0.5);
 });
 
+// рука по оси x: плечо (400, 400), локоть (700, 400), толщина 100 (y 350…450) → полоса сечений x 475…625
+const ARM_KP = {w: 1000, h: 1200, neck: [200, 200], root: [200, 1100], j: {sr: [400, 400], er: [700, 400]}};
+
+test('measure arm: forearm rising inside the band (elbow end) → section through the forearm is not the arm width', () => {
+  const poly = [[380, 350], [600, 350], [600, 150], [720, 150], [720, 450], [380, 450]];   // предплечье x 600…720 вверх до y 150
+  const m = meas('arm_r', dense(poly, 2), ARM_KP);
+  assert.strictEqual(m.why, null);
+  near(m.v, 100, 1);
+});
+
+test('measure arm: torso merged below the arm at the shoulder end (armpit inside the band) → torso is not the arm width', () => {
+  const poly = [[300, 350], [720, 350], [720, 450], [500, 450], [500, 700], [300, 700]];   // корпус x 300…500 под рукой
+  const m = meas('arm_r', dense(poly, 2), ARM_KP);
+  assert.strictEqual(m.why, null);
+  near(m.v, 100, 1);
+});
+
 // рука вниз: плечо (400, 1000), локоть (400, 1400) → полоса y 1100…1300; контур кончается на y 1150 (ok true, от края кадра > 2 px)
 const DOWN = dense([[345, 950], [455, 950], [455, 1150], [345, 1150]]);
 const downKp = h => ({w: 1000, h, neck: [500, 200], root: [500, 1100], j: {sr: [400, 1000], er: [400, 1400]}});

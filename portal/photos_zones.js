@@ -231,10 +231,37 @@
   const WRIST_SKIP = 0.06;                                            // строки живота вокруг запястья (доля корпуса) не в счёт
   const TOP = 5;                                                      // v = среднее наибольших строк/сечений
   const TOUCH = 2;                                                    // контур в 2 px от края кадра — «касается»
+  const SLOPE = 1, SLOPE_D = 0.01;                                    // рука: конец сечения круче 45° (наклон по соседям ±1 % корпуса) — не свободная рука
+
+  /**
+   * Сечения свободной руки: из строк rows ({v, o0, o1}, по возрастанию v с шагом 1; с запасом d за полосой) — те, где оба конца отрезка идут пологим
+   * краем (|наклон| ≤ SLOPE по строкам v ± d), непрерывный участок, содержащий середину полосы mid (такого нет — ближайший к ней).
+   * Скачок конца (сечение ушло в предплечье, корпус, голову) и скругления у подмышки и локтевого сгиба круче — они делят полосу
+   * на участки и сами в замер не идут. Пологих строк нет → [].
+   */
+  function freeRun(rows, d, mid) {
+    const at = new Map(rows.map((r, i) => [Math.round(r.v * 2), i])), runs = [];
+    const nb = (r, k) => { const i = at.get(Math.round((r.v + k) * 2)); return i === undefined ? null : rows[i]; };
+    let cur = null;
+    for (const r of rows) {
+      const a = nb(r, -d), b = nb(r, d);
+      const ok = a && b && Math.abs(b.o0 - a.o0) <= 2 * d * SLOPE && Math.abs(b.o1 - a.o1) <= 2 * d * SLOPE;
+      if (ok && cur && Math.abs(r.v - cur[cur.length - 1].v - 1) < 1e-6) cur.push(r);
+      else if (ok) runs.push(cur = [r]);
+      else cur = null;
+    }
+    let best = [], bd = Infinity;
+    for (const run of runs) {
+      const e = mid < run[0].v ? run[0].v - mid : mid > run[run.length - 1].v ? mid - run[run.length - 1].v : 0;
+      if (e < bd) { bd = e; best = run; }
+    }
+    return best;
+  }
 
   /**
    * Замер зоны, px снимка: поворот точек на frame.angle вокруг frame.center, затем строки/сечения шагом 1 px;
-   * v — среднее 5 наибольших ширин (shoulders — от левой до правой точки контура; arm, belly — отрезок, содержащий точку оси).
+   * v — среднее 5 наибольших ширин (shoulders — от левой до правой точки контура; arm, belly — отрезок, содержащий точку оси;
+   * arm — только сечения свободной руки, freeRun: нет их — «край»).
    * pts = [{x, y, ok}] (refineContour). Нет замера: why «обрезано» — полоса за roi/кадром, контур касается края кадра,
    * край измерения не проверен (ok null) или меньше 5 строк; «край» — конец отрезка на неуверенном ребре (ok false).
    * dbg — необязательно, для листов проверочного набора: dbg.segs = [[x0, y0, x1, y1]] — отрезки замера в px снимка.
@@ -256,8 +283,10 @@
       skip = v => ws.some(y => Math.abs(v - y) <= WRIST_SKIP * L);
     }
     if (lo > hi) { const t = lo; lo = hi; hi = t; }
-    const rows = [], o = 1 - dim;
-    for (let v = lo; v <= hi; v++) {
+    let rows = [];
+    const o = 1 - dim;
+    const ext = k === "arm" ? Math.max(2, Math.round(SLOPE_D * L)) : 0;   // рука: строки за полосой — соседи для наклона у её краёв
+    for (let v = lo - ext; v <= hi + ext + 1e-9; v++) {
       if (skip && skip(v)) continue;
       const xs = [];
       for (let i = 0; i < n; i++) {
@@ -270,6 +299,11 @@
       if (ap === null) s = [xs[0], xs[xs.length - 1]];
       else for (let j = 0; j + 1 < xs.length; j += 2) if (xs[j].o <= ap && ap <= xs[j + 1].o) { s = [xs[j], xs[j + 1]]; break; }
       if (s) rows.push({v, w: s[1].o - s[0].o, s, o0: s[0].o, o1: s[1].o});
+    }
+    if (k === "arm") {                                                // рука — только свободная часть, без предплечья, корпуса и скруглений
+      if (rows.filter(r => r.v >= lo && r.v <= hi + 1e-9).length < TOP) return NO("обрезано");
+      rows = freeRun(rows, ext, (lo + hi) / 2).filter(r => r.v >= lo && r.v <= hi + 1e-9);
+      if (rows.length < TOP) return NO("край");
     }
     if (rows.length < TOP) return NO("обрезано");
     // прямоугольник полосы (повёрнутые координаты): вдоль — рассчитанный диапазон, поперёк — по найденным отрезкам
