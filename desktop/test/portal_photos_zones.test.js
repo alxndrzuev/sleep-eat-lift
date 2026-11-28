@@ -128,11 +128,11 @@ function edist(o, x, y) {
   const u = (x - o.cx) / o.a, v = (y - o.cy) / o.b, r = Math.hypot(u, v) || 1e-9;
   return (r - 1) / Math.hypot(u / o.a / r, v / o.b / r);
 }
-/** Сцена: фон (225,222,215), тело — эллипс, край размыт гауссом sig; тень — полоса d0…d1 снаружи; bar — прямоугольник. */
+/** Сцена: фон o.bg (по умолчанию 225,222,215), тело — эллипс, край размыт гауссом sig; тень — полоса d0…d1 снаружи; bar — прямоугольник. */
 function scene(o) {
   const erf = x => { const s = Math.sign(x), t = 1 / (1 + 0.3275911 * Math.abs(x));
     return s * (1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x)); };
-  const P = z => 0.5 * (1 + erf(z / Math.SQRT2)), BG = [225, 222, 215], body = o.body || [205, 170, 150], sig = o.sig;
+  const P = z => 0.5 * (1 + erf(z / Math.SQRT2)), BG = o.bg || [225, 222, 215], body = o.body || [205, 170, 150], sig = o.sig;
   const color = (x, y) => {
     const d = edist(o, x, y), c = BG.slice(), add = (col, al) => { for (let k = 0; k < 3; k++) c[k] += al * (col[k] - BG[k]); };
     add(body, P(-d / sig));
@@ -223,18 +223,33 @@ const LIGHT = [215, 195, 180];
 const skinLine = (body, x0, x1, d) => Object.assign(body ? {body} : {}, {bar: {c: [225 - d, 222 - d, 215 - d], x0, x1, y0: 240, y1: 360}});
 const offLine = (o, tol) => refine(o).out.filter(p => p.ok === true && truth(o, p) > tol);
 
-test('refineContour: darker line on the skin 5–6 px inside the edge → edge stays on the body (≤ 2.5 px) or ok false, never on the line', () => {
-  for (const o of [skinLine(LIGHT, 358, 364, 40), skinLine(LIGHT, 361, 365, 40), skinLine(null, 362, 365, 40), skinLine(null, 361, 365, 40)]) {
-    const bad = offLine(o, 2.5);
-    assert.strictEqual(bad.length, 0, `${J(o.bar)}: ${bad.slice(0, 3).map(p => p.x.toFixed(1) + ',' + p.y.toFixed(1) + ' (' + truth(o, p).toFixed(1) + ')').join(' ')}`);
-  }
-});
+// батарея сцен у правого края тела (x 370 на y 300; по ревью задачи 8): рамы двери за телом на разном зазоре, тень вплотную к телу,
+// линии на коже, светлая кожа на белой стене, тело ≈ фон. Край — на теле (≤ 1.5 px; сцена B — ≤ 2.5) или неуверенно
+const BATTERY = (() => {
+  const W = [225, 222, 215], dk = (c, d) => c.map(x => x - d), list = [['plain', {}], ['light body', {body: LIGHT}],
+    ['light skin, white wall', {body: [228, 205, 190], bg: [246, 245, 242]}]];
+  for (const [fn, fc] of [['light frame', [175, 175, 170]], ['dark frame', [120, 120, 115]]]) for (const [bn, body] of [['light', LIGHT], ['default', null]])
+    for (const gap of [2, 4, 6, 8, 10]) list.push([`${fn}, ${bn} body, gap ${gap}`, Object.assign(body ? {body} : {}, {bar: {c: fc, x0: 370 + gap, x1: 374 + gap, y0: 200, y1: 400}})]);
+  for (const d of [30, 40, 50]) for (const w of [8, 12]) for (const d0 of [0, 2]) list.push([`contact shadow −${d}, ${w} px, gap ${d0}`, {shadow: {c: dk(W, d), d0, d1: d0 + w}}]);
+  for (const [n, body, x0, x1, d] of [['A', LIGHT, 358, 364, 40], ['B', LIGHT, 356, 362, 30], ['C', LIGHT, 361, 365, 40], ['D3', null, 362, 365, 40],
+    ['D4', null, 361, 365, 40], ['10 px inside, light', LIGHT, 354, 360, 40], ['10 px inside, default', null, 354, 360, 60]])
+    list.push([`line on skin ${n}`, skinLine(body, x0, x1, d), n === 'B' ? 2.5 : 1.5]);
+  return list;
+})();
+const RIGHT = [300, 170, 180, 260];                                         // считаем только правый край (быстрее): рамы, тени, линии — там
 
-test('refineContour: line on the skin 10 px inside (where the body colour is sampled) → body colour from deeper, edge stays on the body', () => {
-  for (const o of [skinLine(LIGHT, 354, 360, 40), skinLine(null, 354, 360, 60)]) {
-    const bad = offLine(o, 3);
-    assert.strictEqual(bad.length, 0, `${J(o.bar)}: ${bad.slice(0, 3).map(p => p.x.toFixed(1) + ',' + p.y.toFixed(1) + ' (' + truth(o, p).toFixed(1) + ')').join(' ')}`);
+test('refineContour: scene battery — edge on the body (≤ 1.5 px) or ok false; low contrast → ok false', () => {
+  const fails = [];
+  for (const [name, o, tol = 1.5] of BATTERY) {
+    const {out} = refine(o, RIGHT), ok = out.filter(p => p.ok === true), err = ok.map(p => truth(o, p)), max = Math.max(0, ...err);
+    const seen = out.filter(p => p.ok !== null).length;
+    if (max > tol || ok.length < 0.5 * seen) fails.push(`${name}: уверенных ${ok.length}/${seen}, ошибка до ${max.toFixed(1)} px`);
   }
+  for (const body of [[228, 224, 218], [219, 216, 212]]) {
+    const {out} = refine({body}, RIGHT);
+    if (out.some(p => p.ok === true)) fails.push(`тело ≈ фон ${body}: есть уверенные`);
+  }
+  assert.deepStrictEqual(fails, []);
 });
 
 test('refineContour: body colour ≈ background (contrast < CONTRAST_MIN) → ok false', () => {
@@ -247,7 +262,7 @@ test('refineContour: body colour ≈ background (contrast < CONTRAST_MIN) → ok
 });
 
 test('refineContour: one spike (body-coloured, 12 px out, 12 px tall — a finger) → outlier marked, replaced by neighbours', () => {
-  const o = {bar: {c: [205, 170, 150], x0: 370, x1: 382, y0: 294, y1: 306}};   // правый край тела x = 370 на y = 300; выступ цвета тела до x 382
+  const o = {sig: 1, bar: {c: [205, 170, 150], x0: 370, x1: 382, y0: 295, y1: 305}};   // правый край тела x = 370 на y = 300; выступ цвета тела до x 382
   const {poly, out} = refine(o);
   const hit = (p, i) => Math.abs(poly[i][1] - 300) < 4 && poly[i][0] > 300;  // профили, задевающие косяк
   assert.ok(out.filter(hit).length >= 1);
@@ -260,7 +275,7 @@ test('refineContour: one spike (body-coloured, 12 px out, 12 px tall — a finge
 });
 
 test('refineContour: coarse mask (16 px cells) + body-coloured spike → outliers replaced along the smoothed contour, not the staircase', () => {
-  const o = {cell: 16, bar: {c: [205, 170, 150], x0: 370, x1: 382, y0: 294, y1: 306}};
+  const o = {cell: 16, sig: 1, bar: {c: [205, 170, 150], x0: 370, x1: 382, y0: 294, y1: 306}};
   const {poly, out} = refine(o);
   const moved = out.filter((p, i) => p.ok === false && (p.x !== poly[i][0] || p.y !== poly[i][1]));
   assert.ok(moved.length >= 1, 'косяк не помечен');
@@ -271,7 +286,7 @@ test('refineContour: coarse mask (16 px cells) + body-coloured spike → outlier
 });
 
 test('refineContour: outlier replaced from a majority of confident neighbours → fix true; weak contrast → no fix', () => {
-  const o = {cell: 16, bar: {c: [205, 170, 150], x0: 370, x1: 382, y0: 294, y1: 306}};
+  const o = {cell: 16, sig: 1, bar: {c: [205, 170, 150], x0: 370, x1: 382, y0: 294, y1: 306}};
   const {poly, out} = refine(o);
   const moved = out.filter((p, i) => p.ok === false && (p.x !== poly[i][0] || p.y !== poly[i][1]));
   assert.ok(moved.length >= 1);
