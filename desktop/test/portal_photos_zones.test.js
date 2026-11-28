@@ -237,7 +237,7 @@ const offLine = (o, tol) => refine(o).out.filter(p => p.ok === true && truth(o, 
 // батарея сцен у правого края тела (x 370 на y 300; по ревью задачи 8): рамы двери за телом на разном зазоре, тень вплотную к телу,
 // линии на коже, светлая кожа на белой стене; тёмный и серый фон, шум, тёмная одежда, тонкие линии, кадр сразу за телом.
 // Край — на теле (≤ 1.5 px; сцена B — ≤ 2.5) или неуверенно; уверенных — не меньше половины. o.r — область снимка (иначе RIGHT)
-const W = [225, 222, 215], dk = (c, d) => c.map(x => x - d);
+const W = [225, 222, 215], WHITE = [246, 245, 242], dk = (c, d) => c.map(x => x - d);
 const BATTERY = (() => {
   const list = [['plain', {}], ['light body', {body: LIGHT}], ['light skin, white wall', {body: [228, 205, 190], bg: [246, 245, 242]}]];
   for (const [fn, fc] of [['light frame', [175, 175, 170]], ['dark frame', [120, 120, 115]]]) for (const [bn, body] of [['light', LIGHT], ['default', null]])
@@ -263,6 +263,12 @@ const BATTERY = (() => {
   for (const [x0, x1, d] of [[362, 363, 60], [362, 364, 60], [360, 362, 80], [364, 365, 80], [365, 366, 50]])
     list.push([`thin line ${x0}–${x1} −${d} on the skin, σ 1`, {sig: 1, body: LIGHT, bar: {c: dk(W, d), x0, x1, y0: 240, y1: 360}}]);
   for (const [w, sig] of [[2, 0.7], [2.5, 0.7], [2.5, 1]]) list.push([`wall-coloured slit ${w} px, 6 px inside, σ ${sig}`, {sig, cloth: {c: W, x0: 364 - w, x1: 364, y0: 270, y1: 330}}]);
+  // бледная кожа на белой стене, оттенка в перепаде мало (0.24, 0.22): светлая рама за телом, тень вплотную с шумом —
+  // край по-прежнему по оттенку (тень и рама серые), без скачка на полный RGB
+  for (const body of [[226, 214, 204], [222, 210, 200]]) {
+    for (const gap of [2, 4]) list.push([`pale skin ${body}, light frame, gap ${gap}`, {body, bg: WHITE, bar: {c: [200, 200, 196], x0: 370 + gap, x1: 374 + gap, y0: 200, y1: 400}}]);
+    list.push([`pale skin ${body}, contact shadow −20, noise 3`, {body, bg: WHITE, shadow: {c: dk(WHITE, 20), d0: 0, d1: 8}, noise: 3}]);
+  }
   // кадр кончается в 32 px за краем: фон за полосой — у части точек вне снимка, берётся у соседей
   list.push(['photo ends 32 px past the edge', {r: [300, 170, 110, 260]}]);
   return list;
@@ -289,6 +295,23 @@ test('refineContour: scene battery — edge on the body (≤ 1.5 px) or ok false
   assert.deepStrictEqual(fails, []);
 });
 
+test('refineContour: hue share of the body changes a little → the edge does not jump (grey weight is a ramp, not a step)', () => {
+  // доля оттенка в перепаде «тело − стена» 0.242 / 0.251 / 0.267 — по соседству на одном контуре; рама и тень вплотную
+  for (const extra of [{bar: {c: [200, 200, 196], x0: 372, x1: 376, y0: 200, y1: 400}}, {shadow: {c: dk(WHITE, 30), d0: 0, d1: 8}}]) {
+    const outs = [[226, 214, 204], [226, 214, 203], [227, 214, 203]].map(body => refine(Object.assign({body, bg: WHITE}, extra), RIGHT).out);
+    for (let k = 1; k < outs.length; k++) outs[k].forEach((p, i) => {
+      const q = outs[k - 1][i];
+      if (p.ok === true && q.ok === true) assert.ok(Math.hypot(p.x - q.x, p.y - q.y) <= 0.5, `${JSON.stringify(extra).slice(2, 7)}, точка ${i}: скачок ${Math.hypot(p.x - q.x, p.y - q.y).toFixed(2)} px`);
+    });
+  }
+  // и через сам переход от полного RGB к оттенку (доля 0.03…0.25) на простом крае
+  const outs = [[216, 214, 210], [218, 214, 208], [220, 214, 206], [222, 214, 205], [224, 214, 204], [226, 214, 203]].map(body => refine({body, bg: WHITE}, RIGHT).out);
+  for (let k = 1; k < outs.length; k++) outs[k].forEach((p, i) => {
+    const q = outs[k - 1][i];
+    if (p.ok === true && q.ok === true) assert.ok(Math.hypot(p.x - q.x, p.y - q.y) <= 0.5, `тело ${k}, точка ${i}: скачок ${Math.hypot(p.x - q.x, p.y - q.y).toFixed(2)} px`);
+  });
+});
+
 // Известные ограничения (docs/06): закреплено, как есть сейчас, — край уходит не дальше указанного. Стало лучше — сцену в батарею.
 // · предмет вплотную, похожий на кожу оттенком (полотенце, сумка, деревянная рама при зазоре ≤ 4 px): для «тело или фон» он — тело;
 // · тёмная полоса по краю изнутри (чёрные трусы с вертикальной границей у края, тёмная кромка одежды): то же, что тёмная дверь или рама
@@ -306,6 +329,11 @@ const LIMITS = (() => {
     list.push([`${n} band ${w} px along the edge`, {band: {c, w}}, max]);
   for (const [x0, max] of [[358, 14], [362, 10]]) list.push([`black briefs from x ${x0} to the edge`, {cloth: {c: [25, 25, 30], x0, y0: 240, y1: 360}}, max]);
   list.push(['grey shirt −40, contact shadow −60', {body: dk(W, 40), shadow: {c: dk(W, 60), d0: 0, d1: 8}}, 10.5]);
+  // бледная кожа на белой стене с шумом: оттенка в перепаде мало (10–13 единиц), положение по оттенку шумит (полный RGB тише,
+  // но с ним рама и тень вплотную уводят край — это важнее); одежда с едва заметным оттенком (доля 0.13) и светлая рама вплотную
+  for (const [body, noise, max] of [[[222, 210, 200], 4, 2.5], [[238, 228, 220], 3, 2.5], [[240, 232, 225], 4, 3.5]])
+    list.push([`pale skin ${body}, white wall, noise ${noise}`, {body, bg: WHITE, noise}, max]);
+  list.push(['greyish body (hue share 0.13), light frame, gap 2', {body: [220, 214, 206], bg: WHITE, bar: {c: [200, 200, 196], x0: 372, x1: 376, y0: 200, y1: 400}}, 2.5]);
   return list;
 })();
 
