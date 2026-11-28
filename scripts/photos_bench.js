@@ -225,18 +225,18 @@ function evalCmd(o) {
   const {p} = params(o), raw = cacheEntries(o);
   if (!raw.length) throw new Error('Кэш пуст — сначала: node scripts/photos_bench.js fetch --yes, потом detect');
   // макушка и подошвы — по маске, как в приложении; по краю снимка (из прогона zones) — только в разделе «с уточнением и без»
-  const zr = zoneRecords(o), entries = raw;
+  const zr = zoneRecords(o);
   const bf = path.join(PRIVATE, 'baseline.json');         // из своих снимков — вне проекта
   if (o.baseline) {
     fs.mkdirSync(PRIVATE, {recursive: true});
-    const b = B.baselineOf(entries);
+    const b = B.baselineOf(raw);
     fs.writeFileSync(bf, JSON.stringify(b));
     console.log(`исходная точка: ${Object.keys(b).length} снимков → ${bf}`);
   }
-  const baseline = fs.existsSync(bf) ? JSON.parse(fs.readFileSync(bf, 'utf8')) : null, stats = B.evaluate(entries, {baseline});
+  const baseline = fs.existsSync(bf) ? JSON.parse(fs.readFileSync(bf, 'utf8')) : null, stats = B.evaluate(raw, {baseline});
   const d = new Date(), pad = n => String(n).padStart(2, '0');
-  const zones = zr && zr.recs.length ? zonesEval(o, zr, entries) : null;
-  const refine = zr && zr.recs.length ? B.reportRefine(B.refineStats(raw, zr.recs, {baseline}), zonesEval(o, zr, raw), zonesEval(o, zr, B.withRefined(raw, B.refinedOf(zr.recs)))) : null;
+  const zones = zr && zr.recs.length ? zonesEval(o, zr, raw) : null;
+  const refine = zr && zr.recs.length ? B.reportRefine(B.refineStats(raw, zr.recs, {baseline}), zones, zonesEval(o, zr, B.withRefined(raw, B.refinedOf(zr.recs)))) : null;
   const text = B.report(stats, {date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`, params: p}) +
     (zones ? '\n' + B.reportZones(zones) : '') + (refine ? '\n' + refine : '');
   fs.mkdirSync(BENCH, {recursive: true});
