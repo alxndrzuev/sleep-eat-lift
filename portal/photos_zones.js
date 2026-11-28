@@ -4,7 +4,7 @@
 // В зонах — только поворот и сдвиг, масштаб — общий (из PhotosCore.alignAll). Замеры — в px оригинала.
 (function (root) {
   "use strict";
-  const ZONES_VERSION = 1;
+  const ZONES_VERSION = 2;                                            // 2 — край «тело → не тело», рука — свободная часть, плечи и живот — средняя по полосе
   const FRAME_HS = root.PhotosCore.FRAME.HS;                           // рост в шаблоне, px (4300)
   const esc = x => String(x).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
   // размер вырезки и куда ставится опорная точка — px шаблона (= px вырезки)
@@ -429,7 +429,9 @@
   }
 
   // ---- ряды замеров, шум, перевод в мм, график ----
-  const NOISE_FLOOR = {shoulders: 7, arm: 5, belly: 7};              // нижняя граница шума, px шаблона (≈ 3 / 2 / 3 мм); уточняется на своих снимках
+  // нижняя граница шума, px шаблона (≈ 3 / 2 / 3 мм при росте 184): не меньше p90 повторяемости проверочного набора
+  // (28.11.2026, 65 своих снимков: плечи 1.3, рука 1.6, живот 1.2 мм ≈ 3.0 / 3.7 / 2.8 px — ниже границ, границы прежние)
+  const NOISE_FLOOR = {shoulders: 7, arm: 5, belly: 7};
   const LINES = [
     {id: "shoulders_front", zone: "shoulders", poses: ["front"], name: "Ширина по дельтам, спереди"},
     {id: "shoulders_back", zone: "shoulders", poses: ["back"], name: "Ширина по дельтам, сзади"},

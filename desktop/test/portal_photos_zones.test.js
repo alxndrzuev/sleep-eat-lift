@@ -15,7 +15,7 @@ test('zonesFor: shoulders for front/back, two arms for flex poses, belly for sid
   assert.deepStrictEqual(z('side'), ['belly']);
   assert.deepStrictEqual(z('side_left'), ['belly']);
   assert.deepStrictEqual(z('other'), []);
-  assert.strictEqual(js('PhotosZones.ZONES_VERSION'), 1);
+  assert.strictEqual(js('PhotosZones.ZONES_VERSION'), 2);
   assert.deepStrictEqual(['shoulders', 'arm_r', 'arm_l', 'belly'].map(i => js(`PhotosZones.kind(${JSON.stringify(i)})`)), ['shoulders', 'arm', 'arm', 'belly']);
 });
 
@@ -461,18 +461,18 @@ const ser = (index, line) => js(`PhotosZones.series(${JSON.stringify(index)}, ${
 
 test('series: v in template px via sfit, falls back to s, arm = mean of both (one-arm dates dropped)', () => {
   const index = idx({
-    '2026-01-01_front': {date: '2026-01-01', pose: 'front', s: 2, sfit: 3, zones: {v: 1, s: 2, shoulders: zone(100)}},
-    '2026-01-05_front': {date: '2026-01-05', pose: 'front', s: 2, zones: {v: 1, s: 2, shoulders: zone(100)}},
-    '2026-01-02_front_flex': {date: '2026-01-02', pose: 'front_flex', s: 1, zones: {v: 1, s: 1, arm_r: zone(40), arm_l: zone(50)}},
-    '2026-01-03_front_flex': {date: '2026-01-03', pose: 'front_flex', s: 1, zones: {v: 1, s: 1, arm_r: zone(40), arm_l: zone(null)}},
-    '2026-01-04_back_flex': {date: '2026-01-04', pose: 'back_flex', s: 1, zones: {v: 1, s: 1, arm_r: zone(40), arm_l: zone(50)}}});
+    '2026-01-01_front': {date: '2026-01-01', pose: 'front', s: 2, sfit: 3, zones: {v: 2, s: 2, shoulders: zone(100)}},
+    '2026-01-05_front': {date: '2026-01-05', pose: 'front', s: 2, zones: {v: 2, s: 2, shoulders: zone(100)}},
+    '2026-01-02_front_flex': {date: '2026-01-02', pose: 'front_flex', s: 1, zones: {v: 2, s: 1, arm_r: zone(40), arm_l: zone(50)}},
+    '2026-01-03_front_flex': {date: '2026-01-03', pose: 'front_flex', s: 1, zones: {v: 2, s: 1, arm_r: zone(40), arm_l: zone(null)}},
+    '2026-01-04_back_flex': {date: '2026-01-04', pose: 'back_flex', s: 1, zones: {v: 2, s: 1, arm_r: zone(40), arm_l: zone(50)}}});
   assert.deepStrictEqual(ser(index, 'shoulders_front'), [{date: '2026-01-01', v: 300}, {date: '2026-01-05', v: 200}]);
   assert.deepStrictEqual(ser(index, 'arm_front'), [{date: '2026-01-02', v: 45, r: 40, l: 50}]);   // 01-03: только правая — не в ряду
   assert.deepStrictEqual(ser(index, 'arm_back'), [{date: '2026-01-04', v: 45, r: 40, l: 50}]);
 });
 
 test('series: arm line only on dates where both arms are measured — mean of one arm vs two would be asymmetry, not growth', () => {
-  const fl = (date, r, l) => [`${date}_front_flex`, {date, pose: 'front_flex', s: 1, zones: {v: 1, s: 1, arm_r: zone(r), arm_l: zone(l)}}];
+  const fl = (date, r, l) => [`${date}_front_flex`, {date, pose: 'front_flex', s: 1, zones: {v: 2, s: 1, arm_r: zone(r), arm_l: zone(l)}}];
   const index = idx(Object.fromEntries([fl('2026-01-01', 40, 50), fl('2026-01-02', 41, null), fl('2026-01-03', null, 52),
     fl('2026-01-04', null, null), fl('2026-01-05', 42, 54)]));
   assert.deepStrictEqual(ser(index, 'arm_front'), [{date: '2026-01-01', v: 45, r: 40, l: 50}, {date: '2026-01-05', v: 48, r: 42, l: 54}]);
@@ -482,19 +482,19 @@ test('series: photos without zones, stale version or no measurement skipped', ()
   const index = idx({
     '2026-01-01_front': {date: '2026-01-01', pose: 'front', s: 1},
     '2026-01-02_front': {date: '2026-01-02', pose: 'front', s: 1, zones: {v: 0, s: 1, shoulders: zone(100)}},
-    '2026-01-03_front': {date: '2026-01-03', pose: 'front', s: 1, zones: {v: 1, s: 1, shoulders: zone(null)}},
-    '2026-01-04_front': {date: '2026-01-04', pose: 'front', s: 1, zones: {v: 1, s: 1}},
-    '2026-01-05_front': {date: '2026-01-05', pose: 'front', s: 1, zones: {v: 1, s: 1, shoulders: zone(90)}}});
+    '2026-01-03_front': {date: '2026-01-03', pose: 'front', s: 1, zones: {v: 2, s: 1, shoulders: zone(null)}},
+    '2026-01-04_front': {date: '2026-01-04', pose: 'front', s: 1, zones: {v: 2, s: 1}},
+    '2026-01-05_front': {date: '2026-01-05', pose: 'front', s: 1, zones: {v: 2, s: 1, shoulders: zone(90)}}});
   assert.deepStrictEqual(ser(index, 'shoulders_front'), [{date: '2026-01-05', v: 90}]);
 });
 
 test('series: belly takes side, side_left only without side on that date', () => {
   const index = idx({
-    '2026-01-01_side': {date: '2026-01-01', pose: 'side', s: 1, zones: {v: 1, s: 1, belly: zone(10)}},
-    '2026-01-01_side_left': {date: '2026-01-01', pose: 'side_left', s: 1, zones: {v: 1, s: 1, belly: zone(20)}},
-    '2026-01-02_side_left': {date: '2026-01-02', pose: 'side_left', s: 1, zones: {v: 1, s: 1, belly: zone(30)}},
-    '2026-01-03_side': {date: '2026-01-03', pose: 'side', s: 1, zones: {v: 1, s: 1, belly: zone(null)}},
-    '2026-01-03_side_left': {date: '2026-01-03', pose: 'side_left', s: 1, zones: {v: 1, s: 1, belly: zone(40)}}});
+    '2026-01-01_side': {date: '2026-01-01', pose: 'side', s: 1, zones: {v: 2, s: 1, belly: zone(10)}},
+    '2026-01-01_side_left': {date: '2026-01-01', pose: 'side_left', s: 1, zones: {v: 2, s: 1, belly: zone(20)}},
+    '2026-01-02_side_left': {date: '2026-01-02', pose: 'side_left', s: 1, zones: {v: 2, s: 1, belly: zone(30)}},
+    '2026-01-03_side': {date: '2026-01-03', pose: 'side', s: 1, zones: {v: 2, s: 1, belly: zone(null)}},
+    '2026-01-03_side_left': {date: '2026-01-03', pose: 'side_left', s: 1, zones: {v: 2, s: 1, belly: zone(40)}}});
   assert.deepStrictEqual(ser(index, 'belly'), [{date: '2026-01-01', v: 10}, {date: '2026-01-02', v: 30}, {date: '2026-01-03', v: 40}]);
 });
 

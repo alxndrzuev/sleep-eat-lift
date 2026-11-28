@@ -497,9 +497,9 @@ const ZREC = (id, meas) => ({w: 2000, h: 1300, m: [1, 0, 0, 1, 0, 0], contour: [
 
 test('buildView: zone urls and info from index; old index (no zones, no j) → empty maps, needRebuild true', () => {
   const idx = {height_cm: 184, photos: {
-    '2026-07-12_front': {date: '2026-07-12', pose: 'front', kp: KP, v: 3, sfit: 0.9, zones: {v: 1, s: 0.9, shoulders: ZREC('shoulders', 520.5)}},
+    '2026-07-12_front': {date: '2026-07-12', pose: 'front', kp: KP, v: 3, sfit: 0.9, zones: {v: 2, s: 0.9, shoulders: ZREC('shoulders', 520.5)}},
     '2026-07-12_front_flex': {date: '2026-07-12', pose: 'front_flex', kp: KP, v: 4,
-      zones: {v: 1, s: 0.9, arm_r: ZREC('arm_r', 120), arm_l: {meas: {v: null, why: 'обрезано'}}}},
+      zones: {v: 2, s: 0.9, arm_r: ZREC('arm_r', 120), arm_l: {meas: {v: null, why: 'обрезано'}}}},
     '2026-07-12_side': {date: '2026-07-12', pose: 'side', kp: null, v: 3}}};   // фигура не найдена — пересобирать нечего
   const v = jz(`PhotosCore.buildView(${J(idx)}, {}, "../photos/")`);
   assert.deepStrictEqual(v.zone, {'2026-07-12_front_shoulders': '../photos/zones/2026-07-12_front_shoulders.jpg?v=3',
