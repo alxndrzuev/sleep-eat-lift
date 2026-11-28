@@ -56,8 +56,11 @@
     return {kp: null, mask: null};
   }
 
-  /** Вырезка зоны на лист (JPEG base64): масштаб s (alignAll) × TILE, уточнённый контур — зелёный там, где край уверенный, иначе красный. */
-  function tile(c, id, kp, z, s, label) {
+  /**
+   * Вырезка зоны на лист (JPEG base64): масштаб s (alignAll) × TILE, уточнённый контур — зелёный там, где край уверенный, оранжевый —
+   * выброс, заменённый по соседям (fix), иначе красный; синие — отрезки замера (PhotosZones.measure → dbg.segs).
+   */
+  function tile(c, id, kp, z, s, label, TILE = 0.25) {
     const Z = PhotosZones, m = Z.cropMatrix(id, kp, s);
     if (!m) return null;
     const {w, h} = Z.ZONES[Z.kind(id)], t = canvas(Math.round(w * TILE), Math.round(h * TILE)), ctx = t.getContext("2d");
@@ -71,9 +74,13 @@
       ctx.lineWidth = 2;
       for (let i = 0; i < pts.length; i++) {
         const p = pts[i], q = pts[(i + 1) % pts.length], a = at(p), b = at(q);
-        ctx.strokeStyle = p.ok === true && q.ok === true ? "#1fbf4a" : "#e5322d";
+        ctx.strokeStyle = p.ok === true && q.ok === true ? "#1fbf4a" : (p.fix || q.fix) && p.ok !== null && q.ok !== null ? "#ff9f1a" : "#e5322d";
         ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
       }
+      const dbg = {};                                                 // отрезки замера — синим
+      Z.measure(id, pts, kp, z.roi, dbg);
+      ctx.strokeStyle = "#1f5fff"; ctx.lineWidth = 1.5;
+      for (const g of dbg.segs || []) { const a = at({x: g[0], y: g[1]}), b = at({x: g[2], y: g[3]}); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
       ctx.font = "16px sans-serif"; ctx.fillStyle = "#000"; ctx.fillRect(0, 0, t.width, 22); ctx.fillStyle = "#fff";
       ctx.fillText(`${label || ""} ${id}${z.meas.why ? " · нет замера: " + z.meas.why : ""}`, 6, 16);
       return t.toDataURL("image/jpeg", 0.85).split(",")[1];
@@ -83,10 +90,12 @@
   /**
    * Замеры зон по вариантам дрожания [{id, box?, side?, mirror?}] (scripts/photos_bench_lib.js zoneVariants) снимка позы pose →
    * {variants: {вариант: {зона: {v, why, vMask, ms}}}, tiles: [{id, b64}]}; px снимка (срез и зеркало — без масштаба).
-   * opts.s — масштаб снимка для листа (вырезки только у full); без него листа нет. ms — время zoneContours.
+   * opts.s — масштаб снимка для листа (вырезки только у full); без него листа нет; opts.tile — масштаб вырезки (по умолчанию 0.25).
+   * ms — время zoneContours.
+   * opts.dump — ещё dump[вариант] = {kp, w, h, poly (контур маски), zones: {зона: {roi, x, y, ok, fix}}} для разбора замеров без снимка.
    */
   async function zones(variants, pose, opts = {}) {
-    const out = {}, tiles = [];
+    const out = {}, tiles = [], dump = {};
     for (const v of variants) {
       let c = img;
       if (v.box || v.mirror) {
@@ -103,12 +112,19 @@
         for (const id of PhotosZones.zonesFor(vp)) {
           const z = zc && zc[id];
           res[id] = z ? {v: rnd(z.meas.v), why: z.meas.why, vMask: rnd(z.measMask.v), ms} : {v: null, why: kp ? "обрезано" : "нет фигуры", vMask: null, ms};
-          if (z && v.id === "full" && opts.s) { const b64 = tile(c, id, kp, z, opts.s, opts.label); if (b64) tiles.push({id, b64}); }
+          if (z && v.id === "full" && opts.s) { const b64 = tile(c, id, kp, z, opts.s, opts.label, opts.tile); if (b64) tiles.push({id, b64}); }
         }
         out[v.id] = res;
+        if (opts.dump && kp && zc) {
+          const r2 = x => Math.round(x * 100) / 100, Z = PhotosZones, d = {kp, w: c.width, h: c.height, zones: {}};
+          d.poly = mask ? Z.maskContour(mask, c.width, c.height, Z.stepOf(kp)).map(p => [r2(p[0]), r2(p[1])]) : [];
+          for (const [id, z] of Object.entries(zc))
+            d.zones[id] = {roi: z.roi, x: (z.pts || []).map(p => r2(p.x)), y: (z.pts || []).map(p => r2(p.y)), ok: (z.pts || []).map(p => p.ok), fix: (z.pts || []).map(p => p.fix ? 1 : 0)};
+          dump[v.id] = d;
+        }
       } finally { if (c !== img) { c.width = 0; c.height = 0; } }
     }
-    return {variants: out, tiles};
+    return {variants: out, tiles, dump: opts.dump ? dump : null};
   }
 
   /** Лист для глаз: вырезки (JPEG base64) сеткой по cols в ряд → JPEG base64. */

@@ -6,6 +6,7 @@
 // Режим zones (scripts/photos_bench.js zones): cfg = {mode: 'zones', zonesDir, sheetsDir | null, params, jobs: [{id, file, pose, sha,
 // date, s, key}]} — замеры зон по вариантам дрожания (B.zoneVariants) → <zonesDir>/<sha>.json (только {v, why, vMask, ms}, без
 // контуров); ключ не совпал — пересчёт. sheetsDir — ещё листы <sheetsDir>/<линия>.jpg (вырезки full с уточнённым контуром).
+// dumpDir — ещё контуры и точки всех вариантов <dumpDir>/<sha>.json (разбор замеров в Node без снимков).
 // Не часть приложения: main.js это не подключает, в сборку не входит.
 'use strict';
 const {app, BrowserWindow} = require('electron');
@@ -76,11 +77,12 @@ async function zonesMain(win, call) {
     let old = null;
     try { old = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { /* нет или битый — пересчёт */ }
     const cached = old && old.key === job.key;
-    if (cached && !cfg.sheetsDir) continue;
+    if (cached && !cfg.sheetsDir && !cfg.dumpDir) continue;
     try {
       const {w, h} = await call('load', fs.readFileSync(job.file).toString('base64'), path.basename(job.file));
-      const variants = B.zoneVariants(w, h, job.id).filter(v => !cached || v.id === 'full');
-      const r = await call('zones', variants, job.pose, {s: cfg.sheetsDir ? job.s : null, label: job.date});
+      const variants = B.zoneVariants(w, h, job.id).filter(v => !cached || cfg.dumpDir || v.id === 'full');
+      const r = await call('zones', variants, job.pose, {s: cfg.sheetsDir ? job.s : null, label: job.date, dump: !!cfg.dumpDir, tile: cfg.tile});
+      if (cfg.dumpDir) { fs.mkdirSync(cfg.dumpDir, {recursive: true}); fs.writeFileSync(path.join(cfg.dumpDir, `${job.sha}.json`), JSON.stringify({id: job.id, sha: job.sha, pose: job.pose, date: job.date, dump: r.dump})); }
       await call('free');
       if (!cached) {
         fs.writeFileSync(f, JSON.stringify({key: job.key, id: job.id, sha: job.sha, pose: job.pose, date: job.date, variants: r.variants}));

@@ -16,11 +16,13 @@
 //        + разделы зон (если был `zones`): повторяемость, шум по сериям, до/после уточнения края (на общих датах), планка
 //        «А готово»; мм — по росту --height-cm N (важнее), иначе height_cm из индекса фото профиля, иначе в % от замера
 //        (рост никуда не пишется)
-//   node scripts/photos_bench.js zones [--profile <id>] [--sheet]
+//   node scripts/photos_bench.js zones [--profile <id>] [--sheet [--tile K]] [--dump] [--only ГГГГ-ММ-ДД]
 //        свои снимки поз с зонами (плечи, руки, живот): замеры по уточнённому краю и по голой маске на вариантах дрожания (full,
 //        два среза ±3 %, копия для поиска 920 и 1126, зеркало) → PHOTO_BENCH_OWN/zones/<sha>.json (поменялся код photos_zones.js,
 //        photos_app.js, photos_core.js — пересчёт сам); --sheet — ещё листы для глаз PHOTO_BENCH_OWN/sheets/<линия>.jpg (вырезки
-//        всех серий, контур: зелёный — край уверенный, красный — нет). Масштаб вырезок — из кэша поиска (сначала detect --source own)
+//        всех серий, контур: зелёный — край уверенный, оранжевый — выброс, заменён по соседям, красный — неуверенный; синие —
+//        отрезки замера; --tile K — масштаб вырезки, по умолчанию 0.25). Масштаб вырезок — из кэша поиска (сначала detect --source own);
+//        --dump — ещё контуры всех вариантов → PHOTO_BENCH_OWN/dump/<sha>.json (разбор замеров без снимков); --only — одна дата
 //   доснятые снимки (поза — в начале имени: side_arms_1.jpg) — в PHOTO_BENCH_OWN/extra/
 'use strict';
 const fs = require('node:fs');
@@ -190,7 +192,9 @@ function zones(o) {
     .map(j => { const q = index.photos[j.id]; return Object.assign(j, {date: q.date, s: s[j.id] || q.sfit || q.s || null, key: B.zonesKey({sha: j.sha, pose: j.pose, zonesText: text, params: p})}); });
   const file = path.join(os.tmpdir(), `photo-bench-zones-${process.pid}.json`);   // пути к своим снимкам — не в проект
   console.log(`снимков с зонами: ${list.length} → ${path.join(PRIVATE, 'zones')}`);
-  return runBench(file, {mode: 'zones', zonesDir: path.join(PRIVATE, 'zones'), sheetsDir: o.sheet ? path.join(PRIVATE, 'sheets') : null, params: p, jobs: list});
+  return runBench(file, {mode: 'zones', zonesDir: path.join(PRIVATE, 'zones'), sheetsDir: o.sheet ? path.join(PRIVATE, 'sheets') : null,
+    dumpDir: o.dump ? path.join(PRIVATE, 'dump') : null, tile: o.tile ? Number(o.tile) : undefined, params: p,
+    jobs: o.only ? list.filter(j => j.date === o.only) : list});
 }
 
 /** Разделы зон для отчёта: записи под нынешний код зон, снимки профиля; null — зон не считали. */
@@ -238,4 +242,4 @@ if (require.main === module) {
   try { process.exit(cmds[o.cmd](o)); } catch (e) { console.error('ОШИБКА: ' + e.message); process.exit(1); }
 }
 
-module.exports = {parseArgs, params, BENCH, PRIVATE, SOURCES};
+module.exports = {parseArgs, params, BENCH, PRIVATE, SOURCES, cacheEntries, ownIndex, mine};

@@ -237,8 +237,9 @@
    * v — среднее 5 наибольших ширин (shoulders — от левой до правой точки контура; arm, belly — отрезок, содержащий точку оси).
    * pts = [{x, y, ok}] (refineContour). Нет замера: why «обрезано» — полоса за roi/кадром, контур касается края кадра,
    * край измерения не проверен (ok null) или меньше 5 строк; «край» — конец отрезка на неуверенном ребре (ok false).
+   * dbg — необязательно, для листов проверочного набора: dbg.segs = [[x0, y0, x1, y1]] — отрезки замера в px снимка.
    */
-  function measure(id, pts, kp, roi) {
+  function measure(id, pts, kp, roi, dbg) {
     const NO = why => ({v: null, why}), f = frame(id, kp), L = torsoOf(kp), n = pts ? pts.length : 0;
     if (!f || n < 3 || !(L > 0) || !kp.w || !kp.h) return NO("обрезано");
     const k = kind(id), co = Math.cos(f.angle), si = Math.sin(f.angle), cx = f.center[0], cy = f.center[1];
@@ -268,7 +269,7 @@
       let s = null;
       if (ap === null) s = [xs[0], xs[xs.length - 1]];
       else for (let j = 0; j + 1 < xs.length; j += 2) if (xs[j].o <= ap && ap <= xs[j + 1].o) { s = [xs[j], xs[j + 1]]; break; }
-      if (s) rows.push({w: s[1].o - s[0].o, s, o0: s[0].o, o1: s[1].o});
+      if (s) rows.push({v, w: s[1].o - s[0].o, s, o0: s[0].o, o1: s[1].o});
     }
     if (rows.length < TOP) return NO("обрезано");
     // прямоугольник полосы (повёрнутые координаты): вдоль — рассчитанный диапазон, поперёк — по найденным отрезкам
@@ -286,6 +287,7 @@
           (x <= TOUCH || y <= TOUCH || x >= kp.w - TOUCH || y >= kp.h - TOUCH)) return NO("обрезано");
     }
     const top = rows.sort((p, q) => q.w - p.w).slice(0, TOP);
+    if (dbg) dbg.segs = top.map(r => { const a = dim === 1 ? inv(r.o0, r.v) : inv(r.v, r.o0), b = dim === 1 ? inv(r.o1, r.v) : inv(r.v, r.o1); return [a[0], a[1], b[0], b[1]]; });
     let cut = false, weak = false;
     for (const r of top) for (const e of r.s) for (const p of [pts[e.i], pts[(e.i + 1) % n]]) {
       if (p.ok === null) cut = true; else if (p.ok === false) weak = true;
