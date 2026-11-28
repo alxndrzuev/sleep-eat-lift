@@ -322,6 +322,8 @@ test('evaluateZones: repeatability median/p90 per line in mm with height, % with
 test('evaluateZones: series noise and refined-vs-mask', () => {
   const v = [1000, 1010, 1000, 1010, 1000, 1010], vm = [1000, 1040, 990, 1050, 980, 1060];
   const records = v.map((x, i) => zrec(`2026-02-0${i + 1}_front`, 'front', `2026-02-0${i + 1}`, {full: {shoulders: zm(x, vm[i])}}));
+  // трудный снимок: уточнённый край не уверен, голая маска мерит — в сравнение «до/после» не идёт (только общие даты)
+  records.push(zrec('2026-02-07_front', 'front', '2026-02-07', {full: {shoulders: zm(null, 1300)}}));
   records.push(zrec('2026-02-01_back', 'back', '2026-02-01', {full: {shoulders: zm(800)}}));
   const index = {photos: Object.fromEntries(records.map(r => [r.id, {date: r.date, pose: r.pose, sha: r.sha, sfit: 0.5}]))};
   const st = B.evaluateZones(records, {index, heightCm: 172});
@@ -331,10 +333,13 @@ test('evaluateZones: series noise and refined-vs-mask', () => {
   assert.strictEqual(n.rough, false);
   assert.strictEqual(n.sigma, Math.round(sig(v) * 10) / 10);
   assert.strictEqual(n.sigmaMm, Math.round(sig(v) * 0.4 * 10) / 10);
-  assert.strictEqual(n.sigmaMask, Math.round(sig(vm) * 10) / 10);
-  assert.ok(n.sigma < n.sigmaMask);
-  const back = st.lines.shoulders_back.noise;                                // одна серия — оценка грубая, σ нет
-  assert.deepStrictEqual([back.n, back.rough, back.sigma], [1, true, null]);
+  const c = st.lines.shoulders_front.compare;
+  assert.deepStrictEqual([c.n, c.onlyV, c.onlyMask], [6, 0, 1]);
+  assert.strictEqual(c.sigma, Math.round(sig(v) * 10) / 10);
+  assert.strictEqual(c.sigmaMask, Math.round(sig(vm) * 10) / 10);            // без трудного снимка
+  assert.ok(c.sigma < c.sigmaMask);
+  const back = st.lines.shoulders_back;                                      // одна серия — оценка грубая, σ нет
+  assert.deepStrictEqual([back.noise.n, back.noise.rough, back.noise.sigma, back.compare.sigma], [1, true, null, null]);
 });
 
 test('reportZones: no per-photo values, bar lines with ✅/❌', () => {
@@ -343,7 +348,8 @@ test('reportZones: no per-photo values, bar lines with ✅/❌', () => {
   for (const h of ['## Зоны: повторяемость', '## Зоны: шум по сериям', '## Зоны: до/после уточнения', '## Планка «А готово»']) assert.ok(r.includes(h), h);
   assert.match(r, /❌ Ширина по дельтам, спереди: p90 повторяемости 4 мм ≤ 3 мм/);
   assert.match(r, /✅ Ширина руки, бицепс спереди: p90 повторяемости 0\.2 мм ≤ 2 мм/);
-  assert.match(r, /❌ Ширина по дельтам, спереди: σ\(уточнено\) < σ\(маска\) — мало серий/);
+  assert.match(r, /❌ Ширина по дельтам, спереди: σ\(уточнено\) < σ\(маска\) — мало общих серий/);
+  assert.match(r, /голая маска — без проверки уверенности края/);
   assert.doesNotMatch(r, /2026-01|1010|\b905\b|\b895\b|\b321\b|172/);         // ни снимков, ни их замеров, ни роста
   const pc = B.reportZones(B.evaluateZones(records, {index, s}));
   assert.match(pc, /нужен рост \(--height-cm\) Ширина по дельтам, спереди: p90 повторяемости 2 % \(нужно ≤ 3 мм\)/);
@@ -351,12 +357,16 @@ test('reportZones: no per-photo values, bar lines with ✅/❌', () => {
 });
 
 test('zones cache key changes with photos_zones.js text', () => {
-  const p = {side: 1024}, k = B.zonesKey({sha: 'x', zonesText: 'a', params: p});
-  assert.strictEqual(B.zonesKey({sha: 'x', zonesText: 'a', params: {side: 1024}}), k);
-  assert.notStrictEqual(B.zonesKey({sha: 'x', zonesText: 'b', params: p}), k);
-  assert.notStrictEqual(B.zonesKey({sha: 'y', zonesText: 'a', params: p}), k);
-  assert.notStrictEqual(B.zonesKey({sha: 'x', zonesText: 'a', params: {side: 920}}), k);
-  assert.ok(B.zonesText().includes('ZONES_VERSION'));                        // настоящий portal/photos_zones.js
+  const p = {side: 1024}, k = B.zonesKey({sha: 'x', pose: 'front', zonesText: 'a', params: p});
+  assert.strictEqual(B.zonesKey({sha: 'x', pose: 'front', zonesText: 'a', params: {side: 1024}}), k);
+  assert.notStrictEqual(B.zonesKey({sha: 'x', pose: 'front', zonesText: 'b', params: p}), k);
+  assert.notStrictEqual(B.zonesKey({sha: 'y', pose: 'front', zonesText: 'a', params: p}), k);
+  assert.notStrictEqual(B.zonesKey({sha: 'x', pose: 'back', zonesText: 'a', params: p}), k);
+  assert.notStrictEqual(B.zonesKey({sha: 'x', pose: 'front', zonesText: 'a', params: {side: 920}}), k);
+  // в ключе — код зон и приложения: photos_zones.js, photos_app.js (zoneContours), photos_core.js (поиск фигуры)
+  const t = B.zonesText();
+  for (const f of ['photos_zones.js', 'photos_app.js', 'photos_core.js'])
+    assert.ok(t.includes(fs.readFileSync(path.join(__dirname, '..', '..', 'portal', f), 'utf8')), f);
 });
 
 test('bench page loads the zone logic', () => {

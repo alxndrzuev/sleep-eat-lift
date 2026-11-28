@@ -10,9 +10,17 @@
 //   node scripts/photos_bench.js fetch [--yes] [--max N]
 //        публичные фото COCO 2017 val: без --yes — только что и откуда скачает; с --yes — разметка (архив 241 МБ, из него
 //        остаётся person_keypoints_val2017.json) и подходящие снимки поштучно → photo-bench/public/
-//   node scripts/photos_bench.js eval [--baseline] [--no-retry] [--min-detect X] [--side N] [--pad P]
+//   node scripts/photos_bench.js eval [--baseline] [--no-retry] [--min-detect X] [--side N] [--pad P] [--profile <id>] [--height-cm N]
 //        оценка кэша текущим portal/photos_core.js → консоль и photo-bench/report.md (только сводные цифры); --baseline — до
 //        правок алгоритма сохранить исходную точку (позы и выровненные точки целых своих снимков) в PHOTO_BENCH_OWN/baseline.json
+//        + разделы зон (если был `zones`): повторяемость, шум по сериям, до/после уточнения края (на общих датах), планка
+//        «А готово»; мм — по росту --height-cm N (важнее), иначе height_cm из индекса фото профиля, иначе в % от замера
+//        (рост никуда не пишется)
+//   node scripts/photos_bench.js zones [--profile <id>] [--sheet]
+//        свои снимки поз с зонами (плечи, руки, живот): замеры по уточнённому краю и по голой маске на вариантах дрожания (full,
+//        два среза ±3 %, копия для поиска 920 и 1126, зеркало) → PHOTO_BENCH_OWN/zones/<sha>.json (поменялся код photos_zones.js,
+//        photos_app.js, photos_core.js — пересчёт сам); --sheet — ещё листы для глаз PHOTO_BENCH_OWN/sheets/<линия>.jpg (вырезки
+//        всех серий, контур: зелёный — край уверенный, красный — нет). Масштаб вырезок — из кэша поиска (сначала detect --source own)
 //   доснятые снимки (поза — в начале имени: side_arms_1.jpg) — в PHOTO_BENCH_OWN/extra/
 'use strict';
 const fs = require('node:fs');
@@ -122,12 +130,18 @@ function detectRun(o) {
   fs.mkdirSync(dir, {recursive: true});
   fs.writeFileSync(path.join(dir, 'params.json'), JSON.stringify(p, null, 1));
   const file = path.join(os.tmpdir(), `photo-bench-jobs-${process.pid}.json`);   // в задании — пути к своим снимкам: не в проект
-  fs.writeFileSync(file, JSON.stringify({cacheDirs: dirs, params: p, jobs: list}));
   console.log(`снимков: ${list.length}, кэш: ${[...new Set(list.map(j => dirs[j.source]))].join(', ') || '—'}`);
-  const electron = require(path.join(ROOT, 'desktop', 'node_modules', 'electron'));
-  const r = spawnSync(electron, [path.join(ROOT, 'desktop', 'bench', 'photos_detect.js'), file], {stdio: 'inherit'});
-  fs.rmSync(file, {force: true});
-  return r.status || 0;
+  return runBench(file, {cacheDirs: dirs, params: p, jobs: list});
+}
+
+/** Задание (пути к своим снимкам) → временный файл вне проекта → Electron без окна; файл удаляется всегда. */
+function runBench(file, cfg) {
+  try {
+    fs.writeFileSync(file, JSON.stringify(cfg));
+    const electron = require(path.join(ROOT, 'desktop', 'node_modules', 'electron'));
+    const r = spawnSync(electron, [path.join(ROOT, 'desktop', 'bench', 'photos_detect.js'), file], {stdio: 'inherit'});
+    return r.status || 0;
+  } finally { fs.rmSync(file, {force: true}); }
 }
 
 /** Все записи кэша под параметры (все источники). */
@@ -173,25 +187,23 @@ function zones(o) {
   const s = B.scalesOf(mine(cacheEntries({}), index)), text = B.zonesText(), p = zoneParams();
   if (o.sheet && !Object.keys(s).length) console.warn('нет кэша поиска своих снимков — листы по масштабу из индекса (node scripts/photos_bench.js detect --source own)');
   const list = B.ownJobs(index, photos).filter(j => Z.zonesFor(j.pose).length && fs.existsSync(j.file)).sort((a, b) => a.id < b.id ? -1 : 1)
-    .map(j => { const q = index.photos[j.id]; return Object.assign(j, {date: q.date, s: s[j.id] || q.sfit || q.s || null, key: B.zonesKey({sha: j.sha, zonesText: text, params: p})}); });
+    .map(j => { const q = index.photos[j.id]; return Object.assign(j, {date: q.date, s: s[j.id] || q.sfit || q.s || null, key: B.zonesKey({sha: j.sha, pose: j.pose, zonesText: text, params: p})}); });
   const file = path.join(os.tmpdir(), `photo-bench-zones-${process.pid}.json`);   // пути к своим снимкам — не в проект
-  fs.writeFileSync(file, JSON.stringify({mode: 'zones', zonesDir: path.join(PRIVATE, 'zones'), sheetsDir: o.sheet ? path.join(PRIVATE, 'sheets') : null, params: p, jobs: list}));
   console.log(`снимков с зонами: ${list.length} → ${path.join(PRIVATE, 'zones')}`);
-  const electron = require(path.join(ROOT, 'desktop', 'node_modules', 'electron'));
-  const r = spawnSync(electron, [path.join(ROOT, 'desktop', 'bench', 'photos_detect.js'), file], {stdio: 'inherit'});
-  fs.rmSync(file, {force: true});
-  return r.status || 0;
+  return runBench(file, {mode: 'zones', zonesDir: path.join(PRIVATE, 'zones'), sheetsDir: o.sheet ? path.join(PRIVATE, 'sheets') : null, params: p, jobs: list});
 }
 
 /** Разделы зон для отчёта: записи под нынешний код зон, снимки профиля; null — зон не считали. */
 function zonesReport(o, entries) {
   const zdir = path.join(PRIVATE, 'zones');
   if (!fs.existsSync(zdir)) return null;
-  const {index} = ownIndex(o), text = B.zonesText(), p = zoneParams(), recs = [];
+  let index;
+  try { ({index} = ownIndex(o)); } catch (e) { console.warn(`зоны: ${e.message} — разделы зон пропущены`); return null; }
+  const text = B.zonesText(), p = zoneParams(), recs = [];
   let stale = 0;
   for (const f of fs.readdirSync(zdir)) if (f.endsWith('.json')) {
     const r = JSON.parse(fs.readFileSync(path.join(zdir, f), 'utf8'));
-    if (r.key === B.zonesKey({sha: r.sha, zonesText: text, params: p})) recs.push(r); else stale++;
+    if (r.key === B.zonesKey({sha: r.sha, pose: r.pose, zonesText: text, params: p})) recs.push(r); else stale++;
   }
   if (stale) console.warn(`зоны: ${stale} записей под прежний код зон — не в счёт (node scripts/photos_bench.js zones)`);
   const heightCm = o['height-cm'] ? Z.parseHeight(o['height-cm']) : null;

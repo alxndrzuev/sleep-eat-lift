@@ -404,7 +404,7 @@ function report(s, {date, params} = {}) {
 // v — замер по уточнённому краю, vMask — по голой маске MediaPipe, px снимка. Ни контуров, ни координат.
 const ZONE_SIDES = [920, 1126];                 // копия для поиска ≈ 0.9 и 1.1 от DETECT.side
 const ZONE_VARIANTS = ['full', 'crop1', 'crop2', ...ZONE_SIDES.map(n => 'side' + n), 'full_mirror'];
-const ZONES_FILE = path.join(__dirname, '..', 'portal', 'photos_zones.js');
+const ZONES_CODE = ['photos_core.js', 'photos_zones.js', 'photos_app.js'].map(f => path.join(__dirname, '..', 'portal', f));   // поиск фигуры, зоны, zoneContours
 
 /** Срез целого снимка со сдвигом каждой границы до ±amp (доля ширины/высоты); наружу снимка — не выходит. */
 function jitterBox(w, h, seed, amp = JITTER) {
@@ -426,12 +426,12 @@ function lineOf(pose, zid) {
   return l ? l.id : null;
 }
 
-/** Текст portal/photos_zones.js — в ключ кэша зон: поменялся код зон — пересчёт сам. */
-const zonesText = () => fs.readFileSync(ZONES_FILE, 'utf8');
+/** Текст кода замеров (photos_core.js, photos_zones.js, photos_app.js) — в ключ кэша зон: поменялся код — пересчёт сам. */
+const zonesText = () => ZONES_CODE.map(f => `// ${path.basename(f)}\n` + fs.readFileSync(f, 'utf8')).join('\n');
 
-/** Ключ кэша зон: sha снимка + ZONES_VERSION + sha256 текста photos_zones.js + параметры поиска и дрожания. */
-const zonesKey = ({sha, zonesText: text, params}) => crypto.createHash('sha1')
-  .update(`${sha}|${Z.ZONES_VERSION}|${crypto.createHash('sha256').update(text).digest('hex')}|${JSON.stringify(params)}`).digest('hex');
+/** Ключ кэша зон: sha снимка + поза + ZONES_VERSION + sha256 текста кода замеров + параметры поиска и дрожания. */
+const zonesKey = ({sha, pose, zonesText: text, params}) => crypto.createHash('sha1')
+  .update(`${sha}|${pose}|${Z.ZONES_VERSION}|${crypto.createHash('sha256').update(text).digest('hex')}|${JSON.stringify(params)}`).digest('hex');
 
 /** Масштаб s целых своих снимков, как в приложении: PhotosCore.alignAll по точкам из кэша поиска → {id: s}. */
 function scalesOf(entries) {
@@ -446,9 +446,10 @@ const mirrorZone = zid => zid === 'arm_r' ? 'arm_l' : zid === 'arm_l' ? 'arm_r' 
 /**
  * Записи кэша зон → цифры по линиям PhotosZones.LINES (только снимки из индекса профиля, тот же sha).
  * Рост: opts.heightCm, иначе index.height_cm, иначе повторяемость — в % от замера full. s — opts.s[id] (alignAll), иначе sfit/s индекса.
- * repeat — |v_вариант − v_full| (руки — правая с правой, в зеркале — с левой), пара в счёт, если замер есть у обоих: pairs, n,
- * missing, median, p90, byVariant[вариант] = p90; noise — σ ряда full (как PhotosZones.series → noise, без нижней границы),
- * px шаблона и мм, меньше 5 серий — rough, σ нет; sigmaMask — то же по vMask. ms — время зон full на снимок.
+ * repeat — |v_вариант − v_full| (руки — правая с правой, в зеркале — с левой), пара в счёт, если замер есть у обоих (и в мм —
+ * есть масштаб; иначе — missing): pairs, n, missing, median, p90, byVariant[вариант] = p90; noise — σ ряда full по v (как
+ * PhotosZones.series → noise, без нижней границы), px шаблона и мм, меньше 5 серий — rough, σ нет; compare — σ по v и по vMask
+ * только на общих датах (замер есть у обоих), onlyV / onlyMask — дат с замером только у одного. ms — время зон full на снимок.
  */
 function evaluateZones(records, opts = {}) {
   const index = opts.index || {photos: {}}, photos = index.photos || {};
@@ -460,7 +461,7 @@ function evaluateZones(records, opts = {}) {
     const list = recs.filter(r => line.poses.includes(r.pose));
     if (!list.length) continue;
     const all = [], by = {};
-    let pairs = 0, missing = 0, noScale = 0;
+    let pairs = 0, missing = 0;
     for (const r of list) {
       const full = r.variants.full, s = scale(r), zids = Z.zonesFor(r.pose).filter(z => Z.kind(z) === line.zone);
       for (const v of ZONE_VARIANTS.slice(1)) for (const zid of zids) {
@@ -469,27 +470,31 @@ function evaluateZones(records, opts = {}) {
         if (!fin(a) || !fin(b)) { missing++; continue; }
         const d = Math.abs(a.v - b.v);
         let x;
-        if (mmK) { if (!(s > 0)) { noScale++; continue; } x = d * s * mmK; } else x = 100 * d / b.v;
+        if (mmK) { if (!(s > 0)) { missing++; continue; } x = d * s * mmK; } else x = 100 * d / b.v;
         all.push(x); (by[v] = by[v] || []).push(x);
       }
     }
-    const sig = key => {
-      const idx = {photos: {}};
+    // ряд как в приложении (PhotosZones.series) по полю key; both — замер в счёт, только если у зоны есть и v, и vMask
+    const ser = (key, both) => {
+      const idx = {photos: {}}, ok = m => fin({v: m[key]}) && (!both || (fin({v: m.v}) && fin({v: m.vMask})));
       for (const r of list) {
         const z = {v: Z.ZONES_VERSION};
-        for (const [zid, m] of Object.entries(r.variants.full)) z[zid] = {meas: {v: fin({v: m[key]}) ? m[key] : null}};
+        for (const [zid, m] of Object.entries(r.variants.full)) z[zid] = {meas: {v: ok(m) ? m[key] : null}};
         idx.photos[r.id] = {date: r.date || photos[r.id].date, pose: r.pose, sfit: scale(r), zones: z};
       }
-      const vals = Z.series(idx, line.id).map(p => p.v), nz = Z.noise(vals, 0);
-      return {n: vals.length, rough: nz.rough, sigma: nz.rough ? null : nz.sigma};
+      return Z.series(idx, line.id);
     };
-    const nv = sig('v'), nm = sig('vMask');
+    const sig = vals => { const nz = Z.noise(vals, 0); return {n: vals.length, rough: nz.rough, sigma: nz.rough ? null : nz.sigma}; };
+    const nv = sig(ser('v').map(p => p.v)), pv = sig(ser('v', true).map(p => p.v)), pm = sig(ser('vMask', true).map(p => p.v));
+    const dates = key => new Set(ser(key).map(p => p.date)), common = new Set(ser('v', true).map(p => p.date));
+    const only = key => [...dates(key)].filter(d => !common.has(d)).length;
     lines[line.id] = {name: line.name, zone: line.zone,
-      repeat: {pairs, n: all.length, missing, noScale, median: r1(median(all)), p90: r1(pct(all, 0.9)),
+      repeat: {pairs, n: all.length, missing, median: r1(median(all)), p90: r1(pct(all, 0.9)),
                byVariant: Object.fromEntries(Object.entries(by).map(([v, a]) => [v, r1(pct(a, 0.9))]))},
       noise: {n: nv.n, rough: nv.rough, sigma: nv.sigma === null ? null : r1(nv.sigma),
-              sigmaMm: nv.sigma === null || !mmK ? null : r1(nv.sigma * mmK), floor: Z.NOISE_FLOOR[line.zone],
-              nMask: nm.n, sigmaMask: nm.sigma === null ? null : r1(nm.sigma)}};
+              sigmaMm: nv.sigma === null || !mmK ? null : r1(nv.sigma * mmK), floor: Z.NOISE_FLOOR[line.zone]},
+      compare: {n: pv.n, sigma: pv.sigma === null ? null : r1(pv.sigma), sigmaMask: pm.sigma === null ? null : r1(pm.sigma),
+                onlyV: only('v'), onlyMask: only('vMask')}};
   }
   const ms = recs.map(r => Math.max(0, ...Object.values(r.variants.full).map(m => m.ms || 0)));
   return {unit: mmK ? 'мм' : '%', heightFrom: opts.heightCm ? '--height-cm' : index.height_cm ? 'индекс фото' : null,
@@ -504,7 +509,7 @@ function reportZones(s) {
   const L = ['## Зоны: повторяемость (тот же снимок: срез ±3 % ×2, поиск 920 и 1126, зеркало — против full)', '',
     `Снимков с зонами: ${s.photos}; единицы: ${u === 'мм' ? `мм (рост — ${s.heightFrom})` : '% от замера full (роста нет — eval --height-cm N)'}` +
     (s.ms.median !== null ? `; время зон full: медиана ${s.ms.median} мс, p90 ${s.ms.p90} мс` : ''), '',
-    `| линия | пар | с замером | без замера | медиана, ${u} | p90, ${u} | p90 по вариантам, ${u} |`, '|---|---|---|---|---|---|---|'];
+    `| линия | пар | с замером | без замера (или масштаба) | медиана, ${u} | p90, ${u} | p90 по вариантам, ${u} |`, '|---|---|---|---|---|---|---|'];
   for (const [, l] of lines) {
     const r = l.repeat, P = r.pairs ? `${Math.round(100 * r.missing / r.pairs)} %` : '—';
     L.push(`| ${l.name} | ${r.pairs} | ${r.n} | ${P} | ${d(r.median)} | ${d(r.p90)} | ${Object.entries(r.byVariant).map(([v, x]) => `${v} ${x}`).join(' · ') || '—'} |`);
@@ -512,10 +517,12 @@ function reportZones(s) {
   L.push('', '## Зоны: шум по сериям (full, разброс вокруг тренда, 1.4826 · MAD, без нижней границы)', '',
     '| линия | серий | σ, px шаблона | σ, мм | граница в приложении, px |', '|---|---|---|---|---|');
   for (const [, l] of lines) { const n = l.noise; L.push(`| ${l.name} | ${n.n} | ${n.rough ? 'грубо (< 5 серий)' : d(n.sigma)} | ${d(n.sigmaMm)} | ${n.floor} |`); }
-  L.push('', '## Зоны: до/после уточнения края (σ по сериям, px шаблона)', '', '| линия | серий | уточнено | голая маска | разница |', '|---|---|---|---|---|');
+  L.push('', '## Зоны: до/после уточнения края (σ по сериям, px шаблона)', '',
+    'Только общие даты (замер есть и по уточнённому краю, и по маске); голая маска — без проверки уверенности края (так задумано: это исходная точка).', '',
+    '| линия | общих серий | уточнено | голая маска | разница | только уточнено | только маска |', '|---|---|---|---|---|---|---|');
   for (const [, l] of lines) {
-    const n = l.noise, ch = n.sigma !== null && n.sigmaMask ? `${Math.round(100 * (n.sigma - n.sigmaMask) / n.sigmaMask)} %` : '—';
-    L.push(`| ${l.name} | ${n.n} | ${d(n.sigma)} | ${d(n.sigmaMask)} | ${ch} |`);
+    const c = l.compare, ch = c.sigma !== null && c.sigmaMask ? `${Math.round(100 * (c.sigma - c.sigmaMask) / c.sigmaMask)} %` : '—';
+    L.push(`| ${l.name} | ${c.n} | ${d(c.sigma)} | ${d(c.sigmaMask)} | ${ch} | ${c.onlyV} | ${c.onlyMask} |`);
   }
   const bar = [], ok = (c, text) => bar.push(`${c ? '✅' : '❌'} ${text}`);
   for (const [, l] of lines) {
@@ -525,9 +532,9 @@ function reportZones(s) {
     else bar.push(`нужен рост (--height-cm) ${l.name}: p90 повторяемости ${r.p90} % (нужно ≤ ${max} мм)`);
   }
   for (const [, l] of lines) {
-    const n = l.noise;
-    if (n.sigma === null || n.sigmaMask === null) ok(false, `${l.name}: σ(уточнено) < σ(маска) — мало серий (${Math.min(n.n, n.nMask)} < 5)`);
-    else ok(n.sigma < n.sigmaMask, `${l.name}: σ(уточнено) ${n.sigma} < σ(маска) ${n.sigmaMask} px`);
+    const c = l.compare;
+    if (c.sigma === null || c.sigmaMask === null) ok(false, `${l.name}: σ(уточнено) < σ(маска) — мало общих серий (${c.n} < 5)`);
+    else ok(c.sigma < c.sigmaMask, `${l.name}: σ(уточнено) ${c.sigma} < σ(маска) ${c.sigmaMask} px (общих серий ${c.n})`);
   }
   L.push('', '## Планка «А готово»', '', ...(bar.length ? bar : ['- нет снимков с зонами']), '');
   return L.join('\n');
