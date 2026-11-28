@@ -137,7 +137,7 @@
    * край — пик |d/dt RGB| с уточнением параболой; уверенность — перепад среднего цвета в 4–8 px по обе стороны края ≥ CONTRAST_MIN.
    * pix = {x0, y0, w, h, data: RGBA} — прямоугольник снимка. → [{x, y, ok}]: ok true — край найден;
    * false — слабый перепад или пик у края полосы (точка как была) либо выброс против соседей (точка — по медиане соседей
-   * от сглаженного контура, без ступенек маски);
+   * от сглаженного контура, без ступенек маски; уверенных в окне ±3 — не меньше 4: ещё fix true — замер по ней можно);
    * null — полоса не помещается в pix (точка как была).
    */
   function refineContour(pix, poly, kp) {
@@ -201,7 +201,7 @@
     // выбросы: край e_i — вдоль нормали от сглаженного контура p̄_i (среднее точек ±3), чтобы ступеньки маски не были «выбросами»;
     // e_i против скользящей медианы уверенных соседей > 3·MAD + 2 px → неуверенно, на p̄_i + медиана
     const hw = Math.min(MED_WIN, (n - 1) >> 1), win = new Float64Array(2 * hw + 1), med = new Float64Array(n), dev = [];
-    const BX = new Float64Array(n), BY = new Float64Array(n), Ev = new Float64Array(n);
+    const BX = new Float64Array(n), BY = new Float64Array(n), Ev = new Float64Array(n), cnt = new Int8Array(n);
     for (let i = 0; i < n; i++) {
       if (st[i] !== 1) continue;
       let sx = 0, sy = 0;
@@ -214,7 +214,7 @@
       let c = 0;
       for (let j = -hw; j <= hw; j++) { const q = (i + j + n) % n; if (st[q] === 1) win[c++] = Ev[q]; }
       for (let a = 1; a < c; a++) for (let b = a; b > 0 && win[b - 1] > win[b]; b--) { const x = win[b]; win[b] = win[b - 1]; win[b - 1] = x; }
-      med[i] = c & 1 ? win[c >> 1] : (win[c / 2 - 1] + win[c / 2]) / 2;
+      med[i] = c & 1 ? win[c >> 1] : (win[c / 2 - 1] + win[c / 2]) / 2; cnt[i] = c;
       dev.push(Math.abs(Ev[i] - med[i]));
     }
     if (!dev.length) return out;
@@ -223,6 +223,7 @@
     for (let i = 0; i < n; i++) {
       if (st[i] !== 1 || Math.abs(Ev[i] - med[i]) <= lim) continue;
       out[i].x = BX[i] + med[i] * NX[i]; out[i].y = BY[i] + med[i] * NY[i]; out[i].ok = false;
+      if (cnt[i] > hw) out[i].fix = true;                             // замена — по большинству уверенных соседей: по ней можно мерить
     }
     return out;
   }
@@ -263,7 +264,8 @@
    * v — среднее 5 наибольших ширин (shoulders — от левой до правой точки контура; arm, belly — отрезок, содержащий точку оси;
    * arm — только сечения свободной руки, freeRun: нет их — «край»).
    * pts = [{x, y, ok}] (refineContour). Нет замера: why «обрезано» — полоса за roi/кадром, контур касается края кадра,
-   * край измерения не проверен (ok null) или меньше 5 строк; «край» — конец отрезка на неуверенном ребре (ok false).
+   * край измерения не проверен (ok null) или меньше 5 строк; «край» — конец отрезка на неуверенном ребре (ok false, кроме
+   * выбросов, заменённых по соседям, — fix).
    * dbg — необязательно, для листов проверочного набора: dbg.segs = [[x0, y0, x1, y1]] — отрезки замера в px снимка.
    */
   function measure(id, pts, kp, roi, dbg) {
@@ -324,7 +326,7 @@
     if (dbg) dbg.segs = top.map(r => { const a = dim === 1 ? inv(r.o0, r.v) : inv(r.v, r.o0), b = dim === 1 ? inv(r.o1, r.v) : inv(r.v, r.o1); return [a[0], a[1], b[0], b[1]]; });
     let cut = false, weak = false;
     for (const r of top) for (const e of r.s) for (const p of [pts[e.i], pts[(e.i + 1) % n]]) {
-      if (p.ok === null) cut = true; else if (p.ok === false) weak = true;
+      if (p.ok === null) cut = true; else if (p.ok === false && !p.fix) weak = true;
     }
     if (cut) return NO("обрезано");
     if (weak) return NO("край");

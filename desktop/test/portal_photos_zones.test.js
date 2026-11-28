@@ -230,6 +230,16 @@ test('refineContour: coarse mask (16 px cells) + door frame → outliers replace
   for (const p of ok) assert.ok(truth(o, p) <= 1, `${p.x.toFixed(1)},${p.y.toFixed(1)} в ${truth(o, p).toFixed(2)} px от края`);
 });
 
+test('refineContour: outlier replaced from a majority of confident neighbours → fix true; weak contrast → no fix', () => {
+  const o = {cell: 16, bar: {c: [90, 70, 50], x0: 378, x1: 382, y0: 297, y1: 303}};
+  const {poly, out} = refine(o);
+  const moved = out.filter((p, i) => p.ok === false && (p.x !== poly[i][0] || p.y !== poly[i][1]));
+  assert.ok(moved.length >= 1);
+  for (const p of moved) assert.strictEqual(p.fix, true);
+  assert.ok(out.filter(p => p.ok === true).every(p => !p.fix));
+  assert.ok(refine({body: [228, 224, 218]}).out.every(p => p.ok === false && !p.fix));
+});
+
 test('refineContour: points outside pix untouched, ok null', () => {
   const r = [240, 60, 240, 480];                                             // правая половина снимка, со сдвигом начала
   const {poly, out} = refine({}, r);
@@ -292,6 +302,13 @@ test('measure belly: torso depth 300 px; wrist in front at belly level → those
 test('measure: extreme point on ok:false edge → v null, why "край"', () => {
   const pts = dense(BODY).map(p => Object.assign(p, {ok: p.x !== 240}));
   assert.deepStrictEqual(meas('shoulders', pts, KPS), {v: null, why: 'край'});
+});
+
+test('measure: extreme point replaced from its neighbours (ok false, fix) → measured, not "край"', () => {
+  const pts = dense(BODY).map(p => Object.assign(p, p.x === 240 ? {ok: false, fix: true} : {}));
+  const m = meas('shoulders', pts, KPS);
+  assert.strictEqual(m.why, null);
+  near(m.v, 520, 0.5);
 });
 
 test('measure: point outside the examined area (ok null) → "обрезано", checked before "край"', () => {
