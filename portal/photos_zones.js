@@ -21,7 +21,6 @@
   const DT = 0.5, SIGMA = 1.5;                                        // шаг профиля вдоль нормали и его сглаживание (гаусс), px снимка
   const MED_WIN = 3;                                                  // полуокно скользящей медианы смещений (окно 7)
   const TAN = 3;                                                      // касательная — по точкам ±3 (на ±1 нормаль ходит по ступенькам маски)
-  const DEEP = 16;                                                    // цвет тела — ещё на 16 px глубже полосы поиска
   const PEAK_MIN = 0.2;                                               // пик перепада в счёт, если он не слабее 20 % сильнейшего в полосе
   const SIDE = [4, 8];                                                // перепад: средний цвет в 4–8 px внутрь и наружу от края
 
@@ -136,10 +135,9 @@
   /**
    * Уточнение края по снимку: для каждой точки контура poly ([x, y], px снимка) — профиль цвета вдоль нормали наружу
    * (нормаль — к касательной по точкам ±3) в полосе ±SEARCH·корпус (шаг 0.5 px, билинейно, сглаживание гауссом σ 1.5 px);
-   * край — первый изнутри пик |d/dt RGB| (не слабее PEAK_MIN от наибольшего, не у конца полосы), у которого цвет в 4–8 px внутрь
-   * (и в 1–4 px) ближе к цвету тела (медиана в глубине: начало полосы и ещё DEEP px внутрь), чем снаружи, перепад ≥ CONTRAST_MIN, а на 4–16 px наружу цвет
-   * к цвету внутренней стороны не возвращается
-   * (линия на коже — не край; рама, тень на стене — дальше от тела; такого пика нет — неуверенно),
+   * край — сильнейший пик |d/dt RGB| (не слабее PEAK_MIN от наибольшего, не у конца полосы), у которого цвет в 4–8 px внутрь ближе
+   * к цвету тела (медиана начала полосы и ещё R глубже), чем снаружи, перепад ≥ CONTRAST_MIN, а от начала полосы до пика профиль похож на тело больше,
+   * чем на цвет снаружи пика (рама, тень на стене — за полосой фона; линия на коже слабее края; такого пика нет — неуверенно),
    * с уточнением параболой; уверенность — перепад среднего цвета в 4–8 px по обе стороны края ≥ CONTRAST_MIN.
    * pix = {x0, y0, w, h, data: RGBA} — прямоугольник снимка. → [{x, y, ok}]: ok true — край найден;
    * false — слабый перепад или пик у края полосы (точка как была) либо выброс против соседей (точка — по медиане соседей
@@ -157,7 +155,7 @@
     for (let i = 0; i < ker.length; i++) ker[i] /= ks;
     const E = Math.max(M + 1, Math.ceil(SIDE[1] / DT)), NS = 2 * (K + E) + 1, ext = (K + E) * DT;  // запас: сглаживание, производная, перепад
     const raw = new Float64Array(3 * NS), sm = new Float64Array(3 * NS), g = new Float64Array(2 * K + 1);
-    const ND = Math.ceil(DEEP / DT), deep = [0, 1, 2].map(() => new Float64Array(E + ND));
+    const deep = [0, 1, 2].map(() => new Float64Array(E + K));
     const T = new Float64Array(n), NX = new Float64Array(n), NY = new Float64Array(n), st = new Int8Array(n);  // st: 0 вне, 1 край, 2 неуверенно
     let area = 0;                                                     // знак площади → куда «наружу»
     for (let i = 0; i < n; i++) { const a = poly[i], b = poly[(i + 1) % n]; area += a[0] * b[1] - b[0] * a[1]; }
@@ -190,19 +188,21 @@
         g[k] = Math.hypot(dr, dg, db) / (2 * DT);
         if (g[k] > g[kmax]) kmax = k;
       }
-      // край тела: внутри от него — цвет тела (как в глубине полосы), снаружи (4–8 px и дальше до 16 px) — нет, перепад не меньше
-      // CONTRAST_MIN. Рама двери, тень на стене рядом с телом — дальше от тела, чем его край: берём первый такой пик изнутри.
-      // цвет тела — медиана по каналам в глубине: от начала полосы ещё на DEEP px внутрь (полоска на коже его не сдвинет)
-      let nd = 0;
-      for (let s = 0; s < E; s++) { for (let c = 0; c < 3; c++) deep[c][nd] = raw[s * 3 + c]; nd++; }
-      for (let d = 1; d <= ND; d++, nd++) {
+      // край тела — сильнейший пик, у которого: внутри (4–8 px) цвет ближе к цвету тела, чем снаружи, перепад ≥ CONTRAST_MIN,
+      // и весь профиль от начала полосы до 4 px перед пиком похож на тело больше, чем на то, что снаружи пика.
+      // Рама двери, тень на стене: перед ними — полоса фона (цвета «снаружи») → не край. Линия на коже (тату, складка, тень мышцы):
+      // проходит обе проверки, но перепад «кожа ↔ фон» у настоящего края сильнее — берём сильнейший, а не первый изнутри.
+      // Цвет тела — медиана по каналам от начала полосы (E отсчётов) и ещё на R (полуширину полосы, доля корпуса) глубже: начало полосы
+      // может лежать на линии на коже; медиана по 2R + 8 px её не видит.
+      for (let s = 0; s < E; s++) for (let c = 0; c < 3; c++) deep[c][s] = raw[s * 3 + c];
+      for (let d = 1; d <= K; d++) {
         const t = -ext - d * DT, u = p[0] + t * nx - x0 - 0.5, v = p[1] + t * ny - y0 - 0.5;
-        const ix = Math.max(0, Math.min(Math.floor(u), w - 2)), iy = Math.max(0, Math.min(Math.floor(v), h - 2)), fx = Math.max(0, Math.min(1, u - ix)), fy = Math.max(0, Math.min(1, v - iy));
-        const q = (iy * w + ix) * 4, q2 = q + w * 4;
+        const ix = Math.max(0, Math.min(Math.floor(u), w - 2)), iy = Math.max(0, Math.min(Math.floor(v), h - 2));
+        const fx = Math.max(0, Math.min(1, u - ix)), fy = Math.max(0, Math.min(1, v - iy)), q = (iy * w + ix) * 4, q2 = q + w * 4;
         for (let c = 0; c < 3; c++)
-          deep[c][nd] = (data[q + c] * (1 - fx) + data[q + 4 + c] * fx) * (1 - fy) + (data[q2 + c] * (1 - fx) + data[q2 + 4 + c] * fx) * fy;
+          deep[c][E + d - 1] = (data[q + c] * (1 - fx) + data[q + 4 + c] * fx) * (1 - fy) + (data[q2 + c] * (1 - fx) + data[q2 + 4 + c] * fx) * fy;
       }
-      const md = c => { const a = deep[c].slice(0, nd).sort(); return a[nd >> 1]; };
+      const md = c => deep[c].slice().sort()[(E + K) >> 1];
       const br = md(0), bg = md(1), bb = md(2);
       const lo = Math.ceil(SIDE[0] / DT), hi = Math.floor(SIDE[1] / DT);
       const mean = (s0, j0, j1) => { let r = 0, gg = 0, b = 0;            // средний цвет отсчётов s0 + j0…j1 (за полосой — крайний)
@@ -210,20 +210,17 @@
         const c = j1 - j0 + 1; return [r / c, gg / c, b / c]; };
       const far = c => Math.hypot(c[0] - br, c[1] - bg, c[2] - bb);
       let kb = -1;
-      for (let k = 0; k <= 2 * K && kb < 0; k++) {                    // изнутри наружу: первый пик, где тело внутри, а снаружи — нет
-        if ((k > 0 && g[k] < g[k - 1]) || (k < 2 * K && g[k] <= g[k + 1]) || g[k] < PEAK_MIN * g[kmax]) continue;
-        if (Math.abs(k * DT - R) >= R - 2) continue;                  // пик у конца полосы — не край (и не конец поиска)
-        const s0 = k + E, a = mean(s0, -hi, -lo), b = mean(s0, lo, hi), fa = far(a), j1 = Math.round(1 / DT);
-        if (!(fa < far(b) && Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) >= CONTRAST_MIN)) continue;
-        if (far(mean(s0, -lo, -j1)) >= far(mean(s0, j1, lo))) continue;  // и вплотную (1–4 px): внутри ближе к телу, чем снаружи
-        // и на 4–16 px наружу цвет нигде не возвращается к цвету внутренней стороны: линия на коже (тату, складка, резкая тень
-        // мышцы) — «кожа → линия → кожа»
-        let back = false;
-        for (let j = lo; j <= 2 * hi && !back; j++) {
-          const q = Math.max(M, Math.min(NS - M - 1, s0 + j)) * 3;
-          back = Math.hypot(sm[q] - a[0], sm[q + 1] - a[1], sm[q + 2] - a[2]) < CONTRAST_MIN / 2;
+      for (let k = 0; k <= 2 * K; k++) {
+        if ((k > 0 && g[k] < g[k - 1]) || (k < 2 * K && g[k] <= g[k + 1]) || g[k] < PEAK_MIN * g[kmax]) continue;   // пики
+        if (Math.abs(k * DT - R) >= R - 2 || (kb >= 0 && g[k] <= g[kb])) continue;                                  // не у конца полосы; сильнее найденного
+        const s0 = k + E, a = mean(s0, -hi, -lo), b = mean(s0, lo, hi);
+        if (!(far(a) < far(b) && Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) >= CONTRAST_MIN)) continue;
+        let inside = true;                                            // до пика — тело, а не то, что снаружи пика
+        for (let s1 = M; s1 <= s0 - hi && inside; s1++) {
+          const q = s1 * 3;
+          inside = Math.hypot(sm[q] - br, sm[q + 1] - bg, sm[q + 2] - bb) <= Math.hypot(sm[q] - b[0], sm[q + 1] - b[1], sm[q + 2] - b[2]);
         }
-        if (!back) kb = k;
+        if (inside) kb = k;
       }
       const body = kb >= 0;
       if (!body) kb = kmax;

@@ -1,7 +1,7 @@
 // portal/photos_zones.js — зоны сравнения фото: какие вырезки у позы, рамка (поворот, центр) и область поиска края.
 const test = require('node:test');
 const assert = require('node:assert');
-const {load} = require('./_portal');
+const {load, J} = require('./_portal');
 
 const js = load('photos_core.js', 'photos_zones.js');
 const near = (a, b, d = 1e-9) => assert.ok(Math.abs(a - b) <= d, `${a} ≠ ${b}`);
@@ -218,6 +218,25 @@ test('refineContour: darker line on the skin 4 px wide, 11 px inside the edge (j
   assert.ok(out.filter(p => p.ok === true).length >= 0.9 * out.length);
 });
 
+// линия на коже у правого края (x 370 на y 300), y 240…360: [тело, x0, x1, на сколько темнее фона по каналам]
+const LIGHT = [215, 195, 180];
+const skinLine = (body, x0, x1, d) => Object.assign(body ? {body} : {}, {bar: {c: [225 - d, 222 - d, 215 - d], x0, x1, y0: 240, y1: 360}});
+const offLine = (o, tol) => refine(o).out.filter(p => p.ok === true && truth(o, p) > tol);
+
+test('refineContour: darker line on the skin 5–6 px inside the edge → edge stays on the body (≤ 2.5 px) or ok false, never on the line', () => {
+  for (const o of [skinLine(LIGHT, 358, 364, 40), skinLine(LIGHT, 361, 365, 40), skinLine(null, 362, 365, 40), skinLine(null, 361, 365, 40)]) {
+    const bad = offLine(o, 2.5);
+    assert.strictEqual(bad.length, 0, `${J(o.bar)}: ${bad.slice(0, 3).map(p => p.x.toFixed(1) + ',' + p.y.toFixed(1) + ' (' + truth(o, p).toFixed(1) + ')').join(' ')}`);
+  }
+});
+
+test('refineContour: line on the skin 10 px inside (where the body colour is sampled) → body colour from deeper, edge stays on the body', () => {
+  for (const o of [skinLine(LIGHT, 354, 360, 40), skinLine(null, 354, 360, 60)]) {
+    const bad = offLine(o, 3);
+    assert.strictEqual(bad.length, 0, `${J(o.bar)}: ${bad.slice(0, 3).map(p => p.x.toFixed(1) + ',' + p.y.toFixed(1) + ' (' + truth(o, p).toFixed(1) + ')').join(' ')}`);
+  }
+});
+
 test('refineContour: body colour ≈ background (contrast < CONTRAST_MIN) → ok false', () => {
   // перепад «тело ↔ фон» 4.7 и 9 единиц RGB < 12 (в 4–8 px от размытого σ 3 края видно ~0.9 перепада); в других тестах — 85.6
   for (const body of [[228, 224, 218], [219, 216, 212]]) {
@@ -331,6 +350,20 @@ test('measure belly: mean depth over exactly 0.50…0.78 neck→root (sloped fro
   const m = meas('belly', dense(SIDE_BODY, 2), SIDE_KP);
   assert.strictEqual(m.why, null);
   near(m.v, SIDE_V, 0.5);
+});
+
+test('measure belly: steps at and inside both bounds — the band is exactly 0.50…0.78 (wider or narrower changes the mean)', () => {
+  // толщина: 360 на 0.45…0.50 и 0.78…0.83, 320 на 0.50…0.55 и 0.73…0.78, 300 в середине (ступеньки на полпикселя от строк)
+  const steps = [[100, 300], [504.5, 360], [549.5, 320], [594.5, 300], [757.5, 320], [802.5, 360], [847.5, 300], [1000, 300]];
+  const front = [];
+  for (let i = 0; i + 1 < steps.length; i++) front.push([350 + steps[i][1], steps[i][0]], [350 + steps[i][1], steps[i + 1][0]]);
+  const poly = [...front, [350, 1000], [350, 100]];
+  const depth = y => { let d = 300; for (const [y0, v] of steps) if (y > y0) d = v; return d; };
+  let sum = 0, n = 0;
+  for (let y = 550; y <= 802; y++) { sum += depth(y); n++; }
+  const m = meas('belly', dense(poly, 2), SIDE_KP);
+  assert.strictEqual(m.why, null);
+  near(m.v, sum / n, 0.5);
 });
 
 test('measure belly: uncertain front edge on 10 % of the band → those rows interpolated from confident neighbours, mean unchanged', () => {
