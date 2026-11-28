@@ -387,3 +387,20 @@ test('«Фото»: index without zones (before the update) — rebuild banner, 
   assert.match(dom, /id="zcard"[^>]*hidden/);
   assert.match(dom, /id="zone"[^>]*hidden/);                       // зон нет — и переключателя нет
 });
+
+test('«Фото»: one arm not measured → «нет замера» naming that arm; «Сбоку слева» — its own number; axis dates in Russian', {skip}, () => {
+  const idx = zonesIndex(null);
+  idx.photos['2026-10-01_front_flex'].zones.arm_l.meas = {v: null, why: 'край'};
+  for (const [date, v] of [['2026-09-01', 880], ['2026-10-01', 900]])
+    idx.photos[`${date}_side_left`] = {date, pose: 'side_left', kp: KP0, v: 7, s: 1, sfit: 1,
+      zones: {v: ZV, s: 1, belly: zrec(1500, 1700, v, [500, 0, 1000, 0, 1050, 1700, 450, 1700])}};
+  const lineOf = dom => text(dom.slice(dom.indexOf('id="zline"'), dom.indexOf('</div>', dom.indexOf('id="zline"'))));
+  const arms = photosPage(idx, ['#zone [data-z="arm"]']);
+  hasNot(arms, 'data-errors');
+  assert.match(lineOf(arms), /нет замера — 1 окт\. 2026 г\.: левая рука — край тела не найден уверенно/);
+  const left = photosPage(idx, ['#zone [data-z="belly"]', '#poses [data-p="side_left"]']);
+  hasNot(left, 'data-errors');
+  assert.match(lineOf(left), /\+2,3 % к A/);                        // 880 → 900 со своего снимка, не 700 → 703 со «Сбоку справа»
+  has(left, '>1 сент. 2026</text>');                                // подписи оси графиков — по-русски
+  hasNot(left, '>2026-09-01</text>');
+});

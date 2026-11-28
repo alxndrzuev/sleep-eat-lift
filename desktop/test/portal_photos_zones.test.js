@@ -382,7 +382,7 @@ const zone = v => ({w: 1, h: 1, m: [1, 0, 0, 1, 0, 0], contour: [], meas: {v, wh
 const idx = photos => ({version: 1, folder_id: 'x', photos});
 const ser = (index, line) => js(`PhotosZones.series(${JSON.stringify(index)}, ${JSON.stringify(line)})`);
 
-test('series: v in template px via sfit, falls back to s, arm = mean of both', () => {
+test('series: v in template px via sfit, falls back to s, arm = mean of both (one-arm dates dropped)', () => {
   const index = idx({
     '2026-01-01_front': {date: '2026-01-01', pose: 'front', s: 2, sfit: 3, zones: {v: 1, s: 2, shoulders: zone(100)}},
     '2026-01-05_front': {date: '2026-01-05', pose: 'front', s: 2, zones: {v: 1, s: 2, shoulders: zone(100)}},
@@ -390,8 +390,15 @@ test('series: v in template px via sfit, falls back to s, arm = mean of both', (
     '2026-01-03_front_flex': {date: '2026-01-03', pose: 'front_flex', s: 1, zones: {v: 1, s: 1, arm_r: zone(40), arm_l: zone(null)}},
     '2026-01-04_back_flex': {date: '2026-01-04', pose: 'back_flex', s: 1, zones: {v: 1, s: 1, arm_r: zone(40), arm_l: zone(50)}}});
   assert.deepStrictEqual(ser(index, 'shoulders_front'), [{date: '2026-01-01', v: 300}, {date: '2026-01-05', v: 200}]);
-  assert.deepStrictEqual(ser(index, 'arm_front'), [{date: '2026-01-02', v: 45, r: 40, l: 50}, {date: '2026-01-03', v: 40, r: 40, l: null}]);
+  assert.deepStrictEqual(ser(index, 'arm_front'), [{date: '2026-01-02', v: 45, r: 40, l: 50}]);   // 01-03: только правая — не в ряду
   assert.deepStrictEqual(ser(index, 'arm_back'), [{date: '2026-01-04', v: 45, r: 40, l: 50}]);
+});
+
+test('series: arm line only on dates where both arms are measured — mean of one arm vs two would be asymmetry, not growth', () => {
+  const fl = (date, r, l) => [`${date}_front_flex`, {date, pose: 'front_flex', s: 1, zones: {v: 1, s: 1, arm_r: zone(r), arm_l: zone(l)}}];
+  const index = idx(Object.fromEntries([fl('2026-01-01', 40, 50), fl('2026-01-02', 41, null), fl('2026-01-03', null, 52),
+    fl('2026-01-04', null, null), fl('2026-01-05', 42, 54)]));
+  assert.deepStrictEqual(ser(index, 'arm_front'), [{date: '2026-01-01', v: 45, r: 40, l: 50}, {date: '2026-01-05', v: 48, r: 42, l: 54}]);
 });
 
 test('series: photos without zones, stale version or no measurement skipped', () => {
@@ -526,4 +533,11 @@ test('chartSvg: points with a bad date or non-finite value are skipped', () => {
   assert.strictEqual((svg.match(/<circle/g) || []).length, 2);
   assert.ok(!svg.includes('не дата'));
   assert.ok(svg.includes('2026-03-05'));
+});
+
+test('chartSvg: dateFmt formats the axis dates (escaped)', () => {
+  const svg = js(`PhotosZones.chartSvg([{date: '2026-01-01', v: 1}, {date: '2026-02-01', v: 2}], {dateFmt: d => d === '2026-01-01' ? '1 янв. <b>' : '1 февр.'})`);
+  assert.ok(svg.includes('>1 янв. &lt;b&gt;</text>'), svg);
+  assert.ok(svg.includes('>1 февр.</text>'));
+  assert.ok(!svg.includes('2026-01-01<'));
 });

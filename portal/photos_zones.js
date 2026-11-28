@@ -365,7 +365,8 @@
 
   /**
    * Ряд линии замеров по индексу фото: [{date, v}] по возрастанию даты, v — px шаблона (замер × sfit, нет sfit — × s).
-   * Рука — среднее arm_r и arm_l (одна есть — она), плюс {r, l} для подсказки. Снимки без зон, с устаревшей версией зон
+   * Рука — только даты, где замерены обе: v — среднее arm_r и arm_l, плюс {r, l} для подсказки (среднее двух против одной руки —
+   * это разница рук, а не рост). Снимки без зон, с устаревшей версией зон
    * или без замера пропускаются; у даты берётся первая поза линии с замером (живот: side, иначе side_left).
    */
   function series(index, lineId) {
@@ -381,8 +382,8 @@
         if (!(k > 0)) continue;
         if (line.zone === "arm") {
           const r = val("arm_r"), l = val("arm_l");
-          if (r == null && l == null) continue;
-          out.push({date, v: r == null ? l : l == null ? r : (r + l) / 2, r, l});
+          if (r == null || l == null) continue;
+          out.push({date, v: (r + l) / 2, r, l});
         } else {
           const v = val(line.zone);
           if (v == null) continue;
@@ -435,11 +436,12 @@
 
   /**
    * SVG-график ряда: точки (цвет серии 1), линия тренда, полоса ±2σ вокруг тренда, отметки A и B (даты в пределах ряда; цвета серий 1 и 2),
-   * подпись «оценка грубая». opts: {sigma, trend, rough, a, b, width, height, fmt (v → подпись оси)}. Только числа и даты.
+   * подпись «оценка грубая». opts: {sigma, trend, rough, a, b, width, height, fmt (v → подпись оси), dateFmt (дата → подпись; экранируется)}.
+   * Только числа и даты.
    * Точки с неверной датой или нечисловым v пропускаются (вместе со своим значением тренда).
    */
   function chartSvg(points, opts) {
-    const o = opts || {}, W = o.width || 360, H = o.height || 160, fmt = o.fmt || (v => String(Math.round(v)));
+    const o = opts || {}, W = o.width || 360, H = o.height || 160, fmt = o.fmt || (v => String(Math.round(v))), df = o.dateFmt || (d => d);
     const t = d => DAY.test(String(d)) ? Date.parse(d + "T00:00:00Z") : NaN, tr0 = o.trend || [];
     const keep = (points || []).map((p, i) => i).filter(i => points[i] && Number.isFinite(t(points[i].date)) && Number.isFinite(points[i].v));
     points = keep.map(i => points[i]);
@@ -468,7 +470,7 @@
       const c = p.date === o.b ? "var(--series-2)" : "var(--series-1)", big = p.date === o.a || p.date === o.b;
       s += `<circle cx="${f(X(p.date))}" cy="${f(Y(p.v))}" r="${big ? 4.5 : 3}" fill="${c}"/>`;
     }
-    if (points.length) s += `<text x="${L}" y="${H - 6}" font-size="10" fill="var(--muted, #888)">${esc(points[0].date)}</text><text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="10" fill="var(--muted, #888)">${esc(points[points.length - 1].date)}</text>`;
+    if (points.length) s += `<text x="${L}" y="${H - 6}" font-size="10" fill="var(--muted, #888)">${esc(df(points[0].date))}</text><text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="10" fill="var(--muted, #888)">${esc(df(points[points.length - 1].date))}</text>`;
     if (o.rough) s += `<text x="${W - R}" y="${T + 8}" text-anchor="end" font-size="10" fill="var(--muted, #888)">оценка грубая</text>`;
     return s + "</svg>";
   }

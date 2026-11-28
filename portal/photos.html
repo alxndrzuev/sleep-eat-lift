@@ -358,19 +358,31 @@ function zoneView() {
 }
 const lineOf = () => LN.find(x => x.l.poses.includes(pose));
 const WHY = {"край": "край тела не найден уверенно", "обрезано": "зона обрезана"};
-/** Почему у серии d нет замера линии. */
+const zval = (d, id) => {                        // замер зоны со снимка показанной позы, px шаблона (× sfit, как в series) или null
+  const p = IDX.photos[`${d}_${pose}`], i = D.zoneInfo[zkey(d, id)], k = p && (p.sfit != null ? p.sfit : p.s);
+  return i && i.meas && Number.isFinite(i.meas.v) && k > 0 ? i.meas.v * k : null;
+};
+/** Замер серии d на показанном снимке: {v} или для рук {v, r, l} — только если замерены обе (как в ряду линии); иначе null. */
+function measAt(d) {
+  const ids = ZN.zonesFor(pose);
+  if (ids.length === 1) { const v = zval(d, ids[0]); return v == null ? null : {v}; }
+  const r = zval(d, "arm_r"), l = zval(d, "arm_l");
+  return r == null || l == null ? null : {v: (r + l) / 2, r, l};
+}
+/** Почему у серии d нет замера (руки — какой именно). */
 function noMeas(d) {
   const p = IDX.photos[`${d}_${pose}`];
   if (!p) return `${fmt(d)}: снимка нет`;
-  const why = ZN.zonesFor(pose).map(id => D.zoneInfo[zkey(d, id)]).filter(Boolean).map(i => i.meas && WHY[i.meas.why]).find(Boolean);
-  return `${fmt(d)}: ${why || "зоны не посчитаны"}`;
+  const ids = ZN.zonesFor(pose), why = id => { const i = D.zoneInfo[zkey(d, id)]; return (i && i.meas && WHY[i.meas.why]) || "зоны не посчитаны"; };
+  const miss = ids.filter(id => zval(d, id) == null).map(id => ids.length > 1 ? `${ARM_NAMES[id].toLowerCase()} — ${why(id)}` : why(id));
+  return `${fmt(d)}: ${miss.join(", ")}`;
 }
 /** Строка под сравнением: A → B, разница и шум линии (по всем её сериям); руки — среднее, каждая — в подсказке. */
 function zoneLine() {
   const x = lineOf(), el = $("zline");
   el.hidden = zone === "figure" || !x;
   if (el.hidden) return;
-  const a = x.pts.find(p => p.date === A), b = x.pts.find(p => p.date === B), h = D.height_cm, sg = x.nz.sigma;
+  const a = measAt(A), b = measAt(B), h = D.height_cm, sg = x.nz.sigma;   // число — со своего снимка («Сбоку слева» — с него), шум — линии
   const r = ZN.fmtChange(a && a.v, b && b.v, sg, h);
   el.className = "zline" + (r.within ? " within" : "");
   if (r.within === null) {
@@ -379,7 +391,7 @@ function zoneLine() {
     return;
   }
   const [change, ...rest] = r.text.split(" · ");
-  const tip = x.l.zone === "arm" ? ["r", "l"].map(s => `${s === "r" ? "правая" : "левая"}: ${ZN.fmtChange(a[s], b[s], sg, h).text.split(" · ")[0]}`).join(" · ") : "";
+  const tip = x.l.zone === "arm" ? ["r", "l"].map(s => `${s === "r" ? "правая" : "левая"}: ${ZN.fmtChange(a[s], b[s], sg, h).text.split(" · ")[0]}`).join(" · ") + ` · ${rest[0]}` : "";
   el.innerHTML = `<span${tip ? ` title="${esc(tip)}"` : ""}>${esc(x.l.name)}${tip ? " (среднее двух рук)" : ""}: <b>${esc(change)}</b> <span class="zn">· ${esc(rest.join(" · "))}${x.nz.rough ? " · оценка грубая" : ""}</span></span>`;
 }
 const num1 = v => Math.abs(v).toFixed(1).replace(".", ",");
@@ -390,7 +402,7 @@ function zoneCharts() {
   $("zcharts").innerHTML = LN.filter(x => x.pts.length).map(({l, pts, nz}) => {
     const k = h ? h / P.FRAME.HS : 100 / pts[0].v, c = h ? 0 : -100, tf = v => k * v + c;   // px шаблона → см или % к первой
     const svg = ZN.chartSvg(pts.map(p => ({date: p.date, v: tf(p.v)})), {sigma: nz.sigma * k, trend: nz.trend.map(tf), rough: nz.rough, a: A, b: B,
-      width: 340, height: 150, fmt: h ? (v => v.toFixed(1).replace(".", ",")) : (v => sgn1(v) + " %")});
+      width: 340, height: 150, dateFmt: d => fmt(d).replace(" г.", ""), fmt: h ? (v => v.toFixed(1).replace(".", ",")) : (v => sgn1(v) + " %")});
     const noise = h ? `шум ±${Math.round(nz.sigma * k * 10)} мм` : `шум ±${num1(nz.sigma * k)} %`;
     const unit = h ? "см" : "% к первой серии";
     return `<div class="zc"><b>${esc(l.name)}, ${unit}</b>${svg}<div class="muted">${noise} · ${pts.length} ${plural(pts.length, "серия", "серии", "серий")}</div></div>`;
@@ -420,6 +432,7 @@ async function saveHeight() {
     const near = await reloadIndex(index.folder_id);
     busy = false;
     setIndex(near ? window.PHOTOS_INDEX : index);
+    if (!near) err(NOT_NEAR);
   } catch (e) { busy = false; err(e.message || String(e)); }
 }
 function fig(d, cls) {
@@ -774,6 +787,7 @@ function reloadIndex(folderId) {
   });
 }
 
+const NOT_NEAR = "Страница не видит сохранённое в папке data/photos внутри папки проекта — похоже, выбрана другая папка. Нажмите внизу страницы «Выбрать другую папку», выберите папку проекта sleep-eat-lift и сохраните ещё раз.";
 async function afterWrite(res, head) {
   const near = await reloadIndex(res.index.folder_id);
   setIndex(near ? window.PHOTOS_INDEX : res.index, true);
@@ -782,7 +796,7 @@ async function afterWrite(res, head) {
   const lost = res.failed.filter(f => !f.zones), noZones = res.failed.filter(f => f.zones);   // сбой зон снимок не теряет
   if (lost.length) parts.push(`<p class="bad">Не получилось: ${lost.map(f => `${esc(f.name)} (${esc(f.error)})`).join("; ")}</p>`);
   if (noZones.length) parts.push(`<p class="warn">Зоны не посчитаны: ${noZones.map(f => `${esc(f.name)} (${esc(f.error)})`).join("; ")} — снимок сохранён, сравнение по зонам для него недоступно</p>`);
-  if (!near) parts.push(`<p class="bad">Страница не видит сохранённое в папке <b>data/photos</b> внутри папки проекта — похоже, выбрана другая папка. Нажмите внизу страницы «Выбрать другую папку», выберите папку проекта sleep-eat-lift и сохраните ещё раз.</p>`);
+  if (!near) parts.push(`<p class="bad">${esc(NOT_NEAR)}</p>`);
   busy = false;
   message(job.title, parts.join(""));
 }
