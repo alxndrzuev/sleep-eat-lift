@@ -98,12 +98,81 @@
   }
 
   /**
-   * Опорные точки фигуры в пикселях снимка (+ макушка, подошвы, центр корпуса по маске) или null (фигура не найдена).
+   * Опорные точки фигуры в пикселях снимка (+ макушка, подошвы, центр корпуса по маске) и маска MediaPipe (в сетке всего снимка)
+   * → {kp, mask}; фигура не найдена → {kp: null, mask: null}.
    * Не нашлась — ещё попытка с полем сверху и снизу: на обрезанном снимке (нет головы или ног) человек не упирается в край.
    */
-  async function detect(img) {
-    return C.figureFromDetection(await detectRaw(img), img.width, img.height) ||
-           C.figureFromDetection(await detectRaw(img, {pad: C.DETECT.retryPad}), img.width, img.height);
+  async function detectFull(img) {
+    for (const opts of [{}, {pad: C.DETECT.retryPad}]) {
+      const det = await detectRaw(img, opts), kp = C.figureFromDetection(det, img.width, img.height);
+      if (kp) return {kp, mask: det.mask};
+    }
+    return {kp: null, mask: null};
+  }
+
+  /** Опорные точки фигуры (detectFull без маски) или null. */
+  async function detect(img) { return (await detectFull(img)).kp; }
+
+  // ---------- зоны сравнения (плечи, руки, живот сбоку): логика — photos_zones.js, здесь — пиксели и файлы ----------
+  const Zn = () => root.PhotosZones;                                  // подключается своим <script>; нет — зоны не считаются
+
+  /**
+   * Край и замеры зон позы по снимку в полном разрешении: контур маски — один на снимок, уточняется отдельно в каждой зоне
+   * по пикселям только её прямоугольника (getImageData всего 24-Мп снимка — ~100 МБ). → {[id]: {pts, roi, meas, measMask}}
+   * (замеры — px снимка; measMask — тот же замер по неуточнённому контуру, для проверочного набора); у позы нет зон → null.
+   */
+  function zoneContours(img, kp, mask, pose) {
+    const Z = Zn(), ids = Z && kp ? Z.zonesFor(pose) : [];
+    if (!ids.length) return null;
+    const W = img.width, H = img.height, poly = mask ? Z.maskContour(mask, W, H, Z.stepOf(kp)) : [], out = {};
+    for (const id of ids) {
+      const r = Z.roi(id, kp, W, H);
+      if (!r || poly.length < 3) { out[id] = {pts: null, roi: r, meas: {v: null, why: "обрезано"}, measMask: {v: null, why: "обрезано"}}; continue; }
+      const x0 = Math.floor(r.x), y0 = Math.floor(r.y), w = Math.min(W, Math.ceil(r.x + r.w)) - x0, h = Math.min(H, Math.ceil(r.y + r.h)) - y0;
+      const c = canvas(w, h), ctx = c.getContext("2d", {willReadFrequently: true});
+      let data;
+      try { ctx.drawImage(img, x0, y0, w, h, 0, 0, w, h); data = ctx.getImageData(0, 0, w, h).data; } finally { release(c); }
+      const pts = Z.refineContour({x0, y0, w, h, data}, poly, kp);
+      const inRoi = p => p[0] >= r.x && p[1] >= r.y && p[0] <= r.x + r.w && p[1] <= r.y + r.h;
+      out[id] = {pts, roi: r, meas: Z.measure(id, pts, kp, r),
+                 measMask: Z.measure(id, poly.map(p => ({x: p[0], y: p[1], ok: inRoi(p) ? true : null})), kp, r)};
+    }
+    return out;
+  }
+
+  /**
+   * Запись зон снимка для индекса по итогам zoneContours и масштабу s (alignAll): {zones: {v, s, [id]: {w, h, m, contour, meas}},
+   * crops: [{id, m, w, h}] — что нарисовать, none: [id] — вырезки нет (зона обрезана или нет рамки; у такой зоны в индексе — только meas).
+   */
+  function zoneRecord(kp, zc, s) {
+    const Z = Zn(), zones = {v: Z.ZONES_VERSION, s}, crops = [], none = [];
+    const r = (x, d) => Math.round(x * 10 ** d) / 10 ** d;
+    for (const [id, z] of Object.entries(zc)) {
+      const meas = {v: Number.isFinite(z.meas.v) ? r(z.meas.v, 2) : null, why: z.meas.why}, raw = Z.cropMatrix(id, kp, s);
+      if (meas.why === "обрезано" || !raw || !z.pts) { zones[id] = {meas}; none.push(id); continue; }
+      const {w, h} = Z.ZONES[Z.kind(id)], m = raw.map((x, i) => r(x, i < 4 ? 6 : 2));
+      zones[id] = {w, h, m, contour: Z.contourInCrop(z.pts, m, w, h), meas};
+      crops.push({id, m, w, h});
+    }
+    return {zones, crops, none};
+  }
+
+  /** Вырезка зоны w×h по матрице m (cropMatrix: снимок → вырезка) → JPEG, поле — FRAME.BG. */
+  async function renderZone(img, m, w, h, quality = 0.9) {
+    const c = canvas(w, h), ctx = c.getContext("2d");
+    ctx.fillStyle = C.FRAME.BG; ctx.fillRect(0, 0, w, h);
+    ctx.imageSmoothingQuality = "high";
+    ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+    ctx.drawImage(img, 0, 0);
+    try { return await toBlob(c, quality); } finally { release(c); }
+  }
+
+  /** Удалить вырезки зон снимка (по зонам его позы), кроме keep; только те, что есть (иначе приложение пишет в журнал «нет файла»). */
+  async function removeZoneCrops(dir, name, pose, keep = []) {
+    const Z = Zn(), ids = (Z ? Z.zonesFor(pose) : []).filter(id => !keep.includes(id)), have = new Set();
+    if (!ids.length) return;
+    try { for await (const [n] of (await dir.getDirectoryHandle("zones")).entries()) have.add(n); } catch (e) { return; }   // нет zones/ — нечего удалять
+    for (const id of ids) if (have.has(`${name}_${id}.jpg`)) await removeFile(dir, `zones/${name}_${id}.jpg`);
   }
 
   /** Выровненный кадр FRAME.W×FRAME.H (× scale — для превью) по матрице из PhotosCore.alignAll (поворот + масштаб) → JPEG. */
@@ -275,12 +344,15 @@
   };
 
   /**
-   * Обработать снимки и записать в папку: оригинал (если upload), view/, aligned/ (если найдена фигура), thumbs/.
-   * entries: [{name, date, pose, file, upload}]; index меняется на месте. Сначала точки фигуры по всем снимкам, потом
-   * общая подгонка позы (PhotosCore.alignAll), потом отрисовка — каждый снимок читается дважды. Строго по одному: память.
+   * Обработать снимки и записать в папку: оригинал (если upload), view/, aligned/ (если найдена фигура), thumbs/, zones/ (вырезки зон позы).
+   * entries: [{name, date, pose, file, upload}]; index меняется на месте. Сначала точки фигуры и край зон по всем снимкам (в памяти
+   * до шага 2 — только e.zc: точки контура и замеры, без маски и пикселей), потом общая подгонка позы (PhotosCore.alignAll), потом
+   * отрисовка — каждый снимок читается дважды. Строго по одному: память. Сбой зон снимок не теряет: он сохраняется без zones,
+   * ошибка — в failed с zones: true. У всех снимков с точками — sfit (масштаб нынешней подгонки). ms — время всего и зон.
    */
   async function processBatch(dir, entries, index, onProgress) {
-    const v = Date.now(), failed = [], thumbScale = 240 / C.FRAME.H;
+    const v = Date.now(), failed = [], thumbScale = 240 / C.FRAME.H, ms = {total: 0, zones: 0};
+    const zoneFail = (e, err) => failed.push({name: e.name, error: "зоны: " + String(err && err.message || err), zones: true});
     const say = (i, what) => onProgress && onProgress(`${i + 1} из ${entries.length}: ${what}`, i, entries.length);
     // 1) оригинал, точки фигуры, view — по одному снимку
     for (let i = 0; i < entries.length; i++) {
@@ -294,7 +366,14 @@
         const sha = await sha256(e.file), shot = await readExif(e.file);   // чтобы узнать те же снимки при повторной загрузке
         d = await decode(e.file);
         say(i, "ищу фигуру");
-        const kp = await detect(d.img);
+        const {kp, mask} = await detectFull(d.img);
+        e.zc = null;
+        if (kp) {
+          const t = Date.now();
+          try { e.zc = zoneContours(d.img, kp, mask, e.pose); } catch (err) { zoneFail(e, err); }
+          for (const z of Object.values(e.zc || {})) { delete z.measMask; delete z.roi; }   // до шага 2 — только точки и замер
+          ms.zones += Date.now() - t;
+        }
         const view = await renderScaled(d.img, 2400, 0.85), thumb = kp ? null : await renderScaled(d.img, 240, 0.8);
         if (e.upload) {
           say(i, "сохраняю оригинал");
@@ -304,12 +383,14 @@
         await writeFile(dir, `view/${e.name}.jpg`, view);
         if (!kp) {
           await removeFile(dir, `aligned/${e.name}.jpg`);
+          await removeZoneCrops(dir, e.name, e.pose);
           await writeFile(dir, `thumbs/${e.name}.jpg`, thumb);
         } else e.ok = true;
         index.photos[e.name] = {date: e.date, pose: e.pose, original: e.original || (old && old.original), kp, by: null, feet_cut: false, v,
                                 sha, shot: shot ? shot.getTime() : null};
         if (e.upload && old && old.original && old.original !== e.original) await removeFile(dir, old.original);
       } catch (err) {
+        e.zc = null;
         failed.push({name: e.name, error: String(err && err.message || err)});
       } finally { if (d) release(d.img); }
     }
@@ -325,19 +406,41 @@
         await writeFile(dir, `aligned/${e.name}.jpg`, await renderAligned(d.img, tf));
         await writeFile(dir, `thumbs/${e.name}.jpg`, await renderAligned(d.img, tf, thumbScale, 0.8));
         Object.assign(p, {by: tf.by, feet_cut: tf.feet_cut, s: Math.round(tf.s * 1e5) / 1e5, th: Math.round(tf.th * 1e5) / 1e5});
+        if (e.zc) {                                                     // вырезки зон — из того же снимка, масштаб — общий (p.s)
+          const t = Date.now();
+          try {
+            const rec = zoneRecord(p.kp, e.zc, p.s);
+            for (const c of rec.crops) await writeFile(dir, `zones/${e.name}_${c.id}.jpg`, await renderZone(d.img, c.m, c.w, c.h));
+            await removeZoneCrops(dir, e.name, e.pose, rec.crops.map(c => c.id));
+            p.zones = rec.zones;
+          } catch (err) { delete p.zones; zoneFail(e, err); await removeZoneCrops(dir, e.name, e.pose); }
+          ms.zones += Date.now() - t;
+        }
       } catch (err) {
         p.kp = null;     // без выровненной версии — страница покажет view
+        delete p.zones;
         failed.push({name: e.name, error: String(err && err.message || err)});
-      } finally { if (d) release(d.img); }
+      } finally { e.zc = null; if (d) release(d.img); }
     }
-    return {failed, noFigure: entries.filter(e => index.photos[e.name] && !index.photos[e.name].kp && !failed.some(f => f.name === e.name)).map(e => e.name)};
+    // масштаб нынешней подгонки — всем снимкам с точками (старые вырезки не перерисовываются, замеры переводятся по sfit)
+    for (const [name, p] of Object.entries(index.photos)) {
+      if (p.kp && tfs[name]) p.sfit = Math.round(tfs[name].s * 1e5) / 1e5; else delete p.sfit;
+    }
+    ms.total = Date.now() - v;
+    const lost = failed.filter(f => !f.zones);
+    return {failed, ms, noFigure: entries.filter(e => index.photos[e.name] && !index.photos[e.name].kp && !lost.some(f => f.name === e.name)).map(e => e.name)};
   }
 
-  /** Удалить снимок из папки: оригинал, view, aligned, thumbs и запись в индексе → новый индекс. */
+  /** Сколько снимков сохранено: сбой зон снимок не теряет. */
+  const savedOf = (entries, res) => entries.length - new Set(res.failed.filter(f => !f.zones).map(f => f.name)).size;
+
+  /** Удалить снимок из папки: оригинал, view, aligned, thumbs, вырезки зон и запись в индексе → новый индекс. */
   async function removePhoto(dir, name) {
     const index = await readIndex(dir), p = index.photos[name];
     if (p && p.original) await removeFile(dir, p.original);
     for (const sub of ["view", "aligned", "thumbs"]) await removeFile(dir, `${sub}/${name}.jpg`);
+    const n = C.parseName(name + ".jpg");
+    await removeZoneCrops(dir, name, (p && p.pose) || (n && n.pose));
     delete index.photos[name];
     return writeIndex(dir, index);
   }
@@ -347,12 +450,13 @@
     const index = await readIndex(dir);
     const entries = rows.map(r => ({name: `${r.date}_${r.pose}`, date: r.date, pose: r.pose, file: r.file, upload: true}));
     const res = await processBatch(dir, entries, index, onProgress);
-    return Object.assign(res, {index: await writeIndex(dir, index), saved: entries.length - res.failed.length});
+    return Object.assign(res, {index: await writeIndex(dir, index), saved: savedOf(entries, res)});
   }
 
-  /** Пересобрать всё из originals/: точки, view, aligned, thumbs, индекс (folder_id сохраняется). */
+  /** Пересобрать всё из originals/: точки, view, aligned, thumbs, зоны, индекс (folder_id и рост сохраняются). */
   async function rebuildAll(dir, onProgress) {
     const old = await readIndex(dir), index = {version: 1, folder_id: old.folder_id, photos: {}}, entries = [], skipped = [];
+    if (old.height_cm != null) index.height_cm = old.height_cm;
     let orig;
     try { orig = await dir.getDirectoryHandle("originals"); } catch (e) { throw new Error("В папке нет originals/ — пересобирать нечего"); }
     for await (const [fname, h] of orig.entries()) {
@@ -365,12 +469,22 @@
     }
     entries.sort((a, b) => a.name < b.name ? -1 : 1);
     const res = await processBatch(dir, entries, index, onProgress);
-    return Object.assign(res, {index: await writeIndex(dir, index), saved: entries.length - res.failed.length, skipped});
+    return Object.assign(res, {index: await writeIndex(dir, index), saved: savedOf(entries, res), skipped});
+  }
+
+  /** Рост для замеров в мм: «184», «184,5» → index.height_cm; неверное значение — ошибка, индекс не меняется. */
+  async function setHeight(dir, cm) {
+    const Z = Zn();
+    if (!Z) throw new Error("Зоны не подключены");
+    const x = Z.parseHeight(cm), index = await readIndex(dir);
+    index.height_cm = x;
+    return writeIndex(dir, index);
   }
 
   /** Диагностика: сколько памяти занял декодер HEIC (байт wasm-кучи). */
   const memory = () => ({heif: heif ? heif.HEAPU8.length : 0});
 
-  root.PhotosApp = Object.assign(root.PhotosApp || {}, {loadVendor, decode, release, detect, detectRaw, renderAligned, renderScaled, readExif,
-    getDir, hasDir, forgetDir, useDirectory, readIndex, writeIndex, saveSeries, rebuildAll, removePhoto, sha256, memory});
+  root.PhotosApp = Object.assign(root.PhotosApp || {}, {loadVendor, decode, release, detect, detectFull, detectRaw, renderAligned, renderScaled, readExif,
+    zoneContours, zoneRecord, renderZone, getDir, hasDir, forgetDir, useDirectory, readIndex, writeIndex, saveSeries, rebuildAll, removePhoto, setHeight,
+    sha256, memory});
 })(window);
