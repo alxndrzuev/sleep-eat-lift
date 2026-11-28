@@ -15,7 +15,8 @@
 //        правок алгоритма сохранить исходную точку (позы и выровненные точки целых своих снимков) в PHOTO_BENCH_OWN/baseline.json
 //        + разделы зон (если был `zones`): повторяемость, шум по сериям, до/после уточнения края (на общих датах), планка
 //        «А готово»; мм — по росту --height-cm N (важнее), иначе height_cm из индекса фото профиля, иначе в % от замера
-//        (рост никуда не пишется)
+//        (рост никуда не пишется); раздел «макушка и подошвы по краю снимка» (уточнены в прогоне zones; в приложение не взято):
+//        согласованность целых по позам, сдвиг против исходной точки, σ зон — с уточнением и без
 //   node scripts/photos_bench.js zones [--profile <id>] [--sheet [--tile K]] [--dump] [--only ГГГГ-ММ-ДД]
 //        свои снимки поз с зонами (плечи, руки, живот): замеры по уточнённому краю и по голой маске на вариантах дрожания (full,
 //        два среза ±3 %, копия для поиска 920 и 1126, зеркало) → PHOTO_BENCH_OWN/zones/<sha>.json (поменялся код photos_zones.js,
@@ -197,8 +198,8 @@ function zones(o) {
     jobs: o.only ? list.filter(j => j.date === o.only) : list});
 }
 
-/** Разделы зон для отчёта: записи под нынешний код зон, снимки профиля; null — зон не считали. */
-function zonesReport(o, entries) {
+/** Записи кэша зон под нынешний код зон и индекс профиля → {recs, index}; null — зон не считали (или нет папки данных). */
+function zoneRecords(o) {
   const zdir = path.join(PRIVATE, 'zones');
   if (!fs.existsSync(zdir)) return null;
   let index;
@@ -210,13 +211,21 @@ function zonesReport(o, entries) {
     if (r.key === B.zonesKey({sha: r.sha, pose: r.pose, zonesText: text, params: p})) recs.push(r); else stale++;
   }
   if (stale) console.warn(`зоны: ${stale} записей под прежний код зон — не в счёт (node scripts/photos_bench.js zones)`);
+  const photos = (index && index.photos) || {};
+  return {recs: recs.filter(r => photos[r.id] && (!photos[r.id].sha || photos[r.id].sha === r.sha)), index: index || {photos: {}}};
+}
+
+/** Цифры зон: масштаб s — alignAll по точкам записей поиска entries (с уточнёнными макушкой и подошвами или без). */
+function zonesEval(o, zr, entries) {
   const heightCm = o['height-cm'] ? Z.parseHeight(o['height-cm']) : null;
-  return B.reportZones(B.evaluateZones(recs, {index: index || {photos: {}}, heightCm, s: B.scalesOf(mine(entries, index))}));
+  return B.evaluateZones(zr.recs, {index: zr.index, heightCm, s: B.scalesOf(mine(entries, zr.index))});
 }
 
 function evalCmd(o) {
-  const {p} = params(o), entries = cacheEntries(o);
-  if (!entries.length) throw new Error('Кэш пуст — сначала: node scripts/photos_bench.js fetch --yes, потом detect');
+  const {p} = params(o), raw = cacheEntries(o);
+  if (!raw.length) throw new Error('Кэш пуст — сначала: node scripts/photos_bench.js fetch --yes, потом detect');
+  // макушка и подошвы — по маске, как в приложении; по краю снимка (из прогона zones) — только в разделе «с уточнением и без»
+  const zr = zoneRecords(o), entries = raw;
   const bf = path.join(PRIVATE, 'baseline.json');         // из своих снимков — вне проекта
   if (o.baseline) {
     fs.mkdirSync(PRIVATE, {recursive: true});
@@ -224,11 +233,12 @@ function evalCmd(o) {
     fs.writeFileSync(bf, JSON.stringify(b));
     console.log(`исходная точка: ${Object.keys(b).length} снимков → ${bf}`);
   }
-  const stats = B.evaluate(entries, {baseline: fs.existsSync(bf) ? JSON.parse(fs.readFileSync(bf, 'utf8')) : null});
+  const baseline = fs.existsSync(bf) ? JSON.parse(fs.readFileSync(bf, 'utf8')) : null, stats = B.evaluate(entries, {baseline});
   const d = new Date(), pad = n => String(n).padStart(2, '0');
-  const zr = zonesReport(o, entries);
+  const zones = zr && zr.recs.length ? zonesEval(o, zr, entries) : null;
+  const refine = zr && zr.recs.length ? B.reportRefine(B.refineStats(raw, zr.recs, {baseline}), zonesEval(o, zr, raw), zonesEval(o, zr, B.withRefined(raw, B.refinedOf(zr.recs)))) : null;
   const text = B.report(stats, {date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`, params: p}) +
-    (zr ? '\n' + zr : '');
+    (zones ? '\n' + B.reportZones(zones) : '') + (refine ? '\n' + refine : '');
   fs.mkdirSync(BENCH, {recursive: true});
   fs.writeFileSync(path.join(BENCH, 'report.md'), text);
   console.log(text);

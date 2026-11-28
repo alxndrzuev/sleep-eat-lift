@@ -211,7 +211,7 @@ test('baseline: pose and aligned points of full photos; later runs compare again
   const base = B.baselineOf(entries);
   assert.deepStrictEqual(Object.keys(base.photos).sort(), ['a', 'c']);
   assert.strictEqual(base.photos.a.pose, 'front');
-  assert.deepStrictEqual(B.evaluate(entries, {baseline: base}).base, {n: 2, poseChanged: [], maxShift: 0, consistency: base.consistency});
+  assert.deepStrictEqual(B.evaluate(entries, {baseline: base}).base, {n: 2, poseChanged: [], maxShift: 0, medianShift: 0, consistency: base.consistency});
   base.photos.a.pose = 'side';
   assert.deepStrictEqual(B.evaluate(entries, {baseline: base}).base.poseChanged, ['a']);
 });
@@ -382,4 +382,47 @@ test('zones cache key changes with photos_zones.js text', () => {
 test('bench page loads the zone logic', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'bench', 'detect.html'), 'utf8');
   assert.ok(html.indexOf('photos_core.js') < html.indexOf('photos_zones.js') && html.indexOf('photos_zones.js') < html.indexOf('detect_page.js'), html);
+});
+
+// ---------- макушка и подошвы по краю снимка ----------
+/** Запись поиска целого своего снимка с маской-прямоугольником (силуэт → макушка и подошвы): y0…y1 — строки маски 100×200. */
+function masked(id, y0, y1, k = 1) {
+  const data = new Uint8Array(100 * 200);
+  for (let y = y0; y <= y1; y++) for (let x = 40; x <= 60; x++) data[y * 100 + x] = 1;
+  const P = Object.fromEntries(Object.entries(FRONT_LM).map(([j, [x, y]]) => [j, [x, y * k]]));
+  return rec('own', id, 'full', 'front', P, {mask: {w: 100, h: 200, rle: B.rleEncode(data)}});
+}
+
+test('eval uses refined crown/sole when present in the zones cache', () => {
+  const entries = [masked('a', 12, 190), masked('b', 14, 188, 0.99), masked('c', 10, 192, 1.01), rec('own', 'a', 'no_head', 'front', FRONT_LM)];
+  const k0 = B.figure(entries[0]);
+  assert.ok(k0.crown && k0.sole, 'силуэт из маски');
+  const figs = id => { const k = B.figure(entries.find(e => e.id === id));
+    return {crown0: k.crown, sole0: k.sole, crown: [k.crown[0], k.crown[1] - 7.5], sole: [k.sole[0], k.sole[1] + 4.2], crown_r: true, sole_r: id !== 'b'}; };
+  const recs = ['a', 'b'].map(id => Object.assign(zrec(id, 'front', '2026-11-01', {full: {shoulders: zm(100)}}), {figs: {full: figs(id), crop1: figs(id)}}));
+  const ref = B.refinedOf(recs), e1 = B.withRefined(entries, ref);
+  assert.deepStrictEqual(Object.keys(ref).sort(), ['a', 'b']);
+  const a = B.figure(e1[0]), b = B.figure(e1[1]), c = B.figure(e1[2]);
+  assert.deepStrictEqual([a.crown[1], a.sole[1]], [k0.crown[1] - 7.5, k0.sole[1] + 4.2]);       // подставлены обе
+  assert.strictEqual(b.crown[1], B.figure(entries[1]).crown[1] - 7.5);
+  assert.strictEqual(b.sole[1], B.figure(entries[1]).sole[1]);                                    // подошвы не уточнились — по маске
+  assert.deepStrictEqual(c, B.figure(entries[2]));                                                // у c записи зон нет
+  assert.strictEqual(e1[3], entries[3]);                                                          // не целый — как есть
+  // точка маски в кэше поиска другая (другой прогон) — уточнённая не подставляется
+  const moved = B.withRefined(entries, {a: Object.assign({}, ref.a, {crown0: [ref.a.crown0[0], ref.a.crown0[1] + 5]})});
+  assert.strictEqual(B.figure(moved[0]).crown[1], k0.crown[1]);
+  // масштаб и согласованность — по подставленным точкам
+  assert.notStrictEqual(B.scalesOf(e1).a, B.scalesOf(entries).a);
+  const st = B.refineStats(entries, recs, {baseline: B.baselineOf(entries)});
+  assert.deepStrictEqual([st.photos, st.found.crown, st.found.sole, st.applied], [3, {n: 2, of: 2}, {n: 1, of: 2}, {crown: 2, sole: 1}]);
+  assert.deepStrictEqual(st.move.crown, {median: -7.5, p90: 7.5});
+  assert.deepStrictEqual([st.repeat.crown.mask.n, st.repeat.crown.edge.median], [2, 0]);
+  assert.strictEqual(st.without.base.maxShift, 0);
+  assert.ok(st.with.base.maxShift > 0, 'с уточнением выравнивание другое');
+  assert.ok(st.with.consistency.byPose.front && st.without.consistency.byPose.front);
+  const r = B.reportRefine(st, null, null);
+  assert.match(r, /## Макушка и подошвы по краю снимка/);
+  assert.match(r, /\| front \|/);
+  assert.match(r, /### Планка «макушка и подошвы по краю»\n\n(✅|❌) front: согласованность/);
+  for (const k of [a.crown, a.sole, k0.crown, k0.sole]) assert.doesNotMatch(r, new RegExp(`\\b${k[1]}\\b`));   // координат нет
 });

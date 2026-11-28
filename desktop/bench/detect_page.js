@@ -47,6 +47,25 @@
   const rnd = v => Number.isFinite(v) ? Math.round(v * 100) / 100 : null;
   const canvas = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
 
+  /**
+   * Макушка и подошвы по краю снимка (PhotosZones.refinePoint по малому прямоугольнику вокруг точки, pointBox) — только для набора:
+   * в приложение не взято (задача 9: согласованность целых по позам не стала лучше, цифры — в отчёте). → копия kp с уточнёнными
+   * crown / sole и crown_r / sole_r (уточнилась ли).
+   */
+  function refineFigure(c, kp) {
+    const Z = PhotosZones, out = Object.assign({}, kp);
+    for (const [k, dir] of [["crown", [0, -1]], ["sole", [0, 1]]]) {
+      const b = kp[k] && Z.pointBox(kp[k], kp, c.width, c.height);
+      if (!b) continue;
+      const t = canvas(b.w, b.h), ctx = t.getContext("2d", {willReadFrequently: true});
+      let data;
+      try { ctx.drawImage(c, b.x, b.y, b.w, b.h, 0, 0, b.w, b.h); data = ctx.getImageData(0, 0, b.w, b.h).data; } finally { t.width = 0; t.height = 0; }
+      const r = Z.refinePoint({x0: b.x, y0: b.y, w: b.w, h: b.h, data}, kp[k], dir, kp);
+      if (r.ok) { out[k] = r.pt.map(v => Math.round(v * 10) / 10); out[k + "_r"] = true; }
+    }
+    return out;
+  }
+
   /** Как PhotosApp.detectFull, но с другим размером копии для поиска: обычный прогон, не нашлась — с полем. */
   async function detectAt(c, side) {
     for (const pad of [0, PhotosCore.DETECT.retryPad]) {
@@ -89,13 +108,15 @@
 
   /**
    * Замеры зон по вариантам дрожания [{id, box?, side?, mirror?}] (scripts/photos_bench_lib.js zoneVariants) снимка позы pose →
-   * {variants: {вариант: {зона: {v, why, vMask, ms, weak}}}, tiles: [{id, b64}]} (weak — доля неуверенных строк замера); px снимка (срез и зеркало — без масштаба).
+   * {variants: {вариант: {зона: {v, why, vMask, ms, weak}}}, figs: {вариант: {crown0, sole0, crown, sole, crown_r, sole_r}}, tiles: [{id, b64}]}
+   * (weak — доля неуверенных строк замера; figs — макушка и подошвы по маске (…0) и по краю снимка (refineFigure), px целого снимка:
+   * срез и зеркало пересчитаны обратно); замеры — px снимка (срез и зеркало — без масштаба).
    * opts.s — масштаб снимка для листа (вырезки только у full); без него листа нет; opts.tile — масштаб вырезки (по умолчанию 0.25).
    * ms — время zoneContours.
    * opts.dump — ещё dump[вариант] = {kp, w, h, poly (контур маски), zones: {зона: {roi, x, y, ok, fix}}} для разбора замеров без снимка.
    */
   async function zones(variants, pose, opts = {}) {
-    const out = {}, tiles = [], dump = {};
+    const out = {}, tiles = [], dump = {}, figs = {};
     for (const v of variants) {
       let c = img;
       if (v.box || v.mirror) {
@@ -108,6 +129,10 @@
       try {
         const vp = v.mirror ? mirrorPose(pose) : pose;
         const {kp, mask} = v.side ? await detectAt(c, v.side) : await PhotosApp.detectFull(c);
+        // макушка и подошвы по маске и по краю снимка (refineFigure, зоны — по kp как в приложении), px целого снимка
+        const back = q => q && [v.mirror ? c.width - q[0] : q[0] + (v.box ? v.box.x : 0), q[1] + (v.box ? v.box.y : 0)].map(rnd);
+        if (kp) { const kr = refineFigure(c, kp);
+          figs[v.id] = {crown0: back(kp.crown), sole0: back(kp.sole), crown: back(kr.crown), sole: back(kr.sole), crown_r: !!kr.crown_r, sole_r: !!kr.sole_r}; }
         const t0 = performance.now(), zc = kp ? PhotosApp.zoneContours(c, kp, mask, vp) : null, ms = Math.round(performance.now() - t0), res = {};
         for (const id of PhotosZones.zonesFor(vp)) {
           const z = zc && zc[id];
@@ -126,7 +151,7 @@
         }
       } finally { if (c !== img) { c.width = 0; c.height = 0; } }
     }
-    return {variants: out, tiles, dump: opts.dump ? dump : null};
+    return {variants: out, figs, tiles, dump: opts.dump ? dump : null};
   }
 
   /** Лист для глаз: вырезки (JPEG base64) сеткой по cols в ряд → JPEG base64. */

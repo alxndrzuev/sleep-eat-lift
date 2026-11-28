@@ -235,11 +235,19 @@ const r1 = v => v === null ? null : Math.round(v * 10) / 10;
 const apply = (t, p) => [t.a * p[0] + t.c * p[1] + t.e, t.b * p[0] + t.d * p[1] + t.f];
 const baseVariant = v => v.replace(/_mirror$/, '');
 
-/** Запись кэша → опорные точки тем же путём, что в приложении (PhotosCore.figureFromDetection). */
+const REFINED_TOL = 2;                   // уточнённая точка из кэша зон подставляется, если там та же точка маски (± 2 px)
+
+/**
+ * Запись кэша → опорные точки тем же путём, что в приложении (PhotosCore.figureFromDetection); e.refined (withRefined) — макушка
+ * и подошвы по краю снимка (refineFigure в прогоне zones, только набор): подставляются вместо точек маски, если те совпали (± REFINED_TOL).
+ */
 function figure(e) {
   if (!e.lm) return null;
   const mask = e.mask && {w: e.mask.w, h: e.mask.h, data: rleDecode(e.mask.rle, e.mask.w * e.mask.h)};
-  return C.figureFromDetection({lm: e.lm, mask}, e.w, e.h);
+  const kp = C.figureFromDetection({lm: e.lm, mask}, e.w, e.h), r = e.refined;
+  if (kp && r) for (const k of ['crown', 'sole'])
+    if (r[k + '_r'] && r[k] && r[k + '0'] && kp[k] && Math.hypot(kp[k][0] - r[k + '0'][0], kp[k][1] - r[k + '0'][1]) <= REFINED_TOL) kp[k] = r[k].slice();
+  return kp;
 }
 
 /** Точки сравнения выравнивания (плечи, таз, колени) целого снимка → в координаты варианта кадра (без зеркала). */
@@ -265,10 +273,10 @@ const ownFulls = entries => entries.filter(e => e.source === 'own' && e.variant 
 /**
  * Согласованность выравнивания целых своих снимков (правды о «верном» выравнивании нет — есть постоянство тела): точка
  * исключается из подгонки, и смотрим, насколько по-разному она легла по высоте на снимках одной позы (1.4826 · MAD, px).
- * → {points: {точка: px — среднее по позам}, mean}. Меньше — лучше; сравнивать с исходной точкой.
+ * → {points: {точка: px — среднее по позам}, mean, byPose: {поза: {точка: px}}}. Меньше — лучше; сравнивать с исходной точкой.
  */
 function consistency(entries) {
-  const fulls = ownFulls(entries), points = {};
+  const fulls = ownFulls(entries), points = {}, byPose = {};
   for (const n of ['eyes', 'neck', 'root', 'knees', 'ankle']) {
     const sds = [];
     for (const pose of new Set(fulls.map(f => f.e.truth))) {
@@ -280,13 +288,13 @@ function consistency(entries) {
         if (p && t) ys.push(apply(t, p)[1]);
       }
       if (ys.length < 3) continue;
-      const m = median(ys);
-      sds.push(1.4826 * median(ys.map(y => Math.abs(y - m))));
+      const m = median(ys), sd = 1.4826 * median(ys.map(y => Math.abs(y - m)));
+      sds.push(sd); (byPose[pose] = byPose[pose] || {})[n] = r1(sd);
     }
     if (sds.length) points[n] = r1(sds.reduce((a, b) => a + b, 0) / sds.length);
   }
   const v = Object.values(points);
-  return {points, mean: v.length ? r1(v.reduce((a, b) => a + b, 0) / v.length) : null};
+  return {points, mean: v.length ? r1(v.reduce((a, b) => a + b, 0) / v.length) : null, byPose};
 }
 
 /** Как в приложении: вариант без фигуры — из прогона с полем (retry), если там нашлась; время — обе попытки. */
@@ -346,14 +354,14 @@ function evaluate(entries, opts = {}) {
   }
   const align = Object.fromEntries(Object.entries(shifts).map(([v, s]) =>
     [v, {n: s.d.length, median: r1(median(s.d)), p90: r1(pct(s.d, 0.9)), dth: r1(median(s.th))}]));
-  let base = null;
-  if (opts.baseline) {
-    const now = baselineOf(entries).photos, was = opts.baseline.photos, ids = Object.keys(was);
-    base = {n: ids.length, poseChanged: ids.filter(id => now[id] && now[id].pose !== was[id].pose),
-            maxShift: r1(Math.max(0, ...ids.filter(id => now[id]).map(id => meanDist(now[id].pts, was[id].pts)))),
-            consistency: opts.baseline.consistency};
-  }
-  return {rows, lr, align, base, unclear, consistency: consistency(entries)};
+  return {rows, lr, align, base: opts.baseline ? baseCompare(entries, opts.baseline) : null, unclear, consistency: consistency(entries)};
+}
+
+/** Целые свои против исходной точки (baselineOf): снимков, у кого сменилась поза, наибольший и медианный сдвиг выровненных точек (px). */
+function baseCompare(entries, baseline) {
+  const now = baselineOf(entries).photos, was = baseline.photos, ids = Object.keys(was), d = ids.filter(id => now[id]).map(id => meanDist(now[id].pts, was[id].pts));
+  return {n: ids.length, poseChanged: ids.filter(id => now[id] && now[id].pose !== was[id].pose),
+          maxShift: r1(Math.max(0, ...d)), medianShift: r1(median(d) ?? 0), consistency: baseline.consistency};
 }
 
 /** Цифры → отчёт (markdown): таблицы и планка «готово» из дизайна. Только сводные цифры — без координат точек. */
@@ -401,7 +409,8 @@ function report(s, {date, params} = {}) {
 
 // ---------- зоны (плечи, руки, живот): повторяемость замеров, шум по сериям, уточнение края ----------
 // Записи кэша зон (desktop/bench/photos_detect.js, режим zones): {key, id, sha, pose, date, variants: {вариант: {зона: {v, why, vMask, ms}}}};
-// v — замер по уточнённому краю, vMask — по голой маске MediaPipe, px снимка. Ни контуров, ни координат.
+// v — замер по уточнённому краю, vMask — по голой маске MediaPipe, px снимка; figs: {вариант: {crown0, sole0, crown, sole, crown_r, sole_r}} —
+// макушка и подошвы по маске и по краю снимка, px целого снимка (координаты пользователя: кэш — только в PHOTO_BENCH_OWN, в отчёт — сводные цифры).
 const ZONE_SIDES = [920, 1126];                 // копия для поиска ≈ 0.9 и 1.1 от DETECT.side
 const ZONE_VARIANTS = ['full', 'crop1', 'crop2', ...ZONE_SIDES.map(n => 'side' + n), 'full_mirror'];
 const ZONES_CODE = ['photos_core.js', 'photos_zones.js', 'photos_app.js'].map(f => path.join(__dirname, '..', 'portal', f));   // поиск фигуры, зоны, zoneContours
@@ -543,7 +552,94 @@ function reportZones(s) {
   return L.join('\n');
 }
 
+// ---------- макушка и подошвы по краю снимка: общий масштаб с уточнением и без ----------
+/** Записи зон → уточнённые макушка и подошвы целых снимков: {id: figs.full} (у кого в прогоне zones есть full). */
+function refinedOf(records) {
+  const out = {};
+  for (const r of records) if (r && r.figs && r.figs.full) out[r.id] = r.figs.full;
+  return out;
+}
+
+/** Записи кэша поиска → копии, где у целых своих снимков e.refined = ref[id] (figure подставит уточнённые точки); остальные — как есть. */
+function withRefined(entries, ref) {
+  return entries.map(e => e.source === 'own' && e.variant === 'full' && ref[e.id] ? Object.assign({}, e, {refined: ref[e.id]}) : e);
+}
+
+const stat = a => ({n: a.length, median: r1(median(a)), p90: r1(pct(a, 0.9))});
+
+/**
+ * Цифры для решения «уточнять ли макушку и подошвы» на тех же записях поиска entries (кэш) и зон records (под нынешний код):
+ * photos — целых своих; found — уточнилось в прогоне zones (full; of — была точка маски); applied — подставлено в оценку (точка маски
+ * та же ± REFINED_TOL); move — сдвиг уточнением по y (px снимка): медиана со знаком (− вверх) и p90 |сдвига|; repeat — |y варианта −
+ * y full| по вариантам дрожания (срезы, размер копии для поиска, зеркало), по маске и по краю, px снимка; without / with —
+ * согласованность целых (consistency) и сдвиг против исходной точки (opts.baseline) без уточнения и с ним.
+ */
+function refineStats(entries, records, opts = {}) {
+  const ref = refinedOf(records), e1 = withRefined(entries, ref), f0 = ownFulls(entries), f1 = new Map(ownFulls(e1).map(f => [f.e.id, f.kp]));
+  const found = {}, applied = {}, move = {}, repeat = {};
+  for (const k of ['crown', 'sole']) {
+    const recs = Object.values(ref);
+    found[k] = {n: recs.filter(r => r[k + '_r']).length, of: recs.filter(r => r[k + '0']).length};
+    const d = f0.map(f => { const a = f.kp[k], b = f1.get(f.e.id) && f1.get(f.e.id)[k]; return a && b && (a[0] !== b[0] || a[1] !== b[1]) ? b[1] - a[1] : null; }).filter(x => x !== null);
+    applied[k] = d.length;
+    move[k] = {median: r1(median(d)), p90: r1(pct(d.map(Math.abs), 0.9))};
+    const raw = [], fine = [];
+    for (const r of records) {
+      const g = r && r.figs, full = g && g.full;
+      if (!full) continue;
+      for (const [v, x] of Object.entries(g)) {
+        if (v === 'full' || !x) continue;
+        if (x[k + '0'] && full[k + '0']) raw.push(Math.abs(x[k + '0'][1] - full[k + '0'][1]));
+        if (x[k] && full[k]) fine.push(Math.abs(x[k][1] - full[k][1]));
+      }
+    }
+    repeat[k] = {mask: stat(raw), edge: stat(fine)};
+  }
+  const side = es => ({consistency: consistency(es), base: opts.baseline ? baseCompare(es, opts.baseline) : null});
+  return {photos: f0.length, found, applied, move, repeat, without: side(entries), with: side(e1)};
+}
+
+/** Средняя согласованность позы по точкам (px) или null. */
+const poseMean = p => { const v = Object.values(p || {}); return v.length ? r1(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+
+/**
+ * Раздел отчёта «макушка и подошвы по краю» (markdown): только сводные цифры. zones0 / zones1 — evaluateZones без уточнения и с ним
+ * (σ замеров по сериям: масштаб s — из alignAll по тем же точкам) или null. Планка: согласованность не хуже ни в одной позе.
+ */
+function reportRefine(st, zones0, zones1) {
+  const d = x => x === null || x === undefined ? '—' : String(x), c0 = st.without.consistency, c1 = st.with.consistency;
+  const L = ['## Макушка и подошвы по краю снимка (рост фигуры → общий масштаб)', '',
+    `Целых своих: ${st.photos}. Уточнилось в прогоне zones: макушка ${st.found.crown.n} из ${st.found.crown.of}, подошвы ${st.found.sole.n} из ${st.found.sole.of}; ` +
+    `подставлено в оценку: ${st.applied.crown} и ${st.applied.sole}.`,
+    `Сдвиг уточнением по высоте, px снимка (− — вверх): макушка медиана ${d(st.move.crown.median)}, p90 |сдвига| ${d(st.move.crown.p90)}; ` +
+    `подошвы медиана ${d(st.move.sole.median)}, p90 ${d(st.move.sole.p90)}.`, '',
+    'Повторяемость по вариантам дрожания (|y варианта − y full|, px снимка):', '',
+    '| точка | пар | по маске: медиана | p90 | по краю: медиана | p90 |', '|---|---|---|---|---|---|'];
+  for (const k of ['crown', 'sole']) { const r = st.repeat[k]; L.push(`| ${k === 'crown' ? 'макушка' : 'подошвы'} | ${r.mask.n} | ${d(r.mask.median)} | ${d(r.mask.p90)} | ${d(r.edge.median)} | ${d(r.edge.p90)} |`); }
+  const pts = ['eyes', 'neck', 'root', 'knees', 'ankle'], poses = [...new Set([...Object.keys(c0.byPose || {}), ...Object.keys(c1.byPose || {})])].sort();
+  L.push('', 'Согласованность целых (точка вне подгонки, разброс по высоте, px): без уточнения → с ним', '',
+    `| поза | ${pts.join(' | ')} | среднее |`, `|---|${pts.map(() => '---|').join('')}---|`);
+  const bar = [];
+  for (const p of poses) {
+    const a = (c0.byPose || {})[p] || {}, b = (c1.byPose || {})[p] || {}, ma = poseMean(a), mb = poseMean(b);
+    L.push(`| ${p} | ${pts.map(n => `${d(a[n])} → ${d(b[n])}`).join(' | ')} | ${d(ma)} → ${d(mb)} |`);
+    if (ma !== null && mb !== null) bar.push(`${mb <= ma ? '✅' : '❌'} ${p}: согласованность ${mb} ≤ ${ma} px (без уточнения)`);
+  }
+  L.push(`| все позы | ${pts.map(n => `${d(c0.points[n])} → ${d(c1.points[n])}`).join(' | ')} | ${d(c0.mean)} → ${d(c1.mean)} |`);
+  const b0 = st.without.base, b1 = st.with.base;
+  if (b0 && b1) L.push('', `Против исходного кода (снимков ${b1.n}): без уточнения — поза изменилась ${b0.poseChanged.length}, сдвиг медиана ${b0.medianShift}, наибольший ${b0.maxShift} px; ` +
+    `с ним — поза изменилась ${b1.poseChanged.length}, сдвиг медиана ${b1.medianShift}, наибольший ${b1.maxShift} px.`);
+  if (b1) bar.push(`${b1.poseChanged.length ? '❌' : '✅'} поза целых с уточнением та же (${b1.poseChanged.length} изменилось)`);
+  if (zones0 && zones1) {
+    L.push('', 'Зоны: σ по сериям (full, px шаблона = v × s; s — по точкам с уточнением и без): без → с', '', '| линия | серий | σ без | σ с |', '|---|---|---|---|');
+    for (const [id, l] of Object.entries(zones1.lines)) { const a = zones0.lines[id] && zones0.lines[id].noise, b = l.noise;
+      L.push(`| ${l.name} | ${b.n} | ${a ? (a.rough ? 'грубо' : d(a.sigma)) : '—'} | ${b.rough ? 'грубо' : d(b.sigma)} |`); }
+  }
+  L.push('', '### Планка «макушка и подошвы по краю»', '', ...(bar.length ? bar : ['- нет целых своих снимков']), '');
+  return L.join('\n');
+}
+
 module.exports = {VARIANTS, cropBox, truthMirror, rleEncode, rleDecode, cacheKey, readIndex, ownJobs, extraJobs,
   cocoTruth, cocoSelect, cocoAsLm, cocoCrops, gtInCrop, lrSwapped,
-  figure, mergeRetry, evaluate, baselineOf, consistency, report,
+  figure, mergeRetry, evaluate, baselineOf, baseCompare, consistency, report, refinedOf, withRefined, refineStats, reportRefine, REFINED_TOL,
   ZONE_SIDES, ZONE_VARIANTS, JITTER, jitterBox, zoneVariants, lineOf, zonesText, zonesKey, scalesOf, evaluateZones, reportZones};

@@ -4,8 +4,8 @@
 // варианты кадра (scripts/photos_bench_lib.js VARIANTS) режутся по точкам, найденным на целом снимке. Каждый вариант — ещё и
 // зеркально. Кэш: <cacheDirs[source]>/<id>__<variant>.json (точки MediaPipe как есть, маска RLE, рамка среза, правильная поза).
 // Режим zones (scripts/photos_bench.js zones): cfg = {mode: 'zones', zonesDir, sheetsDir | null, params, jobs: [{id, file, pose, sha,
-// date, s, key}]} — замеры зон по вариантам дрожания (B.zoneVariants) → <zonesDir>/<sha>.json (только {v, why, vMask, ms}, без
-// контуров); ключ не совпал — пересчёт. sheetsDir — ещё листы <sheetsDir>/<линия>.jpg (вырезки full с уточнённым контуром).
+// date, s, key}]} — замеры зон по вариантам дрожания (B.zoneVariants) → <zonesDir>/<sha>.json ({v, why, vMask, ms} и figs — макушка и
+// подошвы по маске и по краю снимка, px; без контуров; zonesDir — только вне проекта, PHOTO_BENCH_OWN); ключ не совпал — пересчёт. sheetsDir — ещё листы <sheetsDir>/<линия>.jpg (вырезки full с уточнённым контуром).
 // dumpDir — ещё контуры и точки всех вариантов <dumpDir>/<sha>.json (разбор замеров в Node без снимков).
 // Не часть приложения: main.js это не подключает, в сборку не входит.
 'use strict';
@@ -85,7 +85,7 @@ async function zonesMain(win, call) {
       if (cfg.dumpDir) { fs.mkdirSync(cfg.dumpDir, {recursive: true}); fs.writeFileSync(path.join(cfg.dumpDir, `${job.sha}.json`), JSON.stringify({id: job.id, sha: job.sha, pose: job.pose, date: job.date, dump: r.dump})); }
       await call('free');
       if (!cached) {
-        fs.writeFileSync(f, JSON.stringify({key: job.key, id: job.id, sha: job.sha, pose: job.pose, date: job.date, variants: r.variants}));
+        fs.writeFileSync(f, JSON.stringify({key: job.key, id: job.id, sha: job.sha, pose: job.pose, date: job.date, variants: r.variants, figs: r.figs}));
         fresh++;
       }
       for (const t of r.tiles) { const line = B.lineOf(job.pose, t.id); if (line) (tiles[line] = tiles[line] || []).push(t.b64); }
