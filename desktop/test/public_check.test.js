@@ -39,7 +39,7 @@ test('dates and clean text pass', () => {
 });
 
 const data = rootDir();
-test('project has no personal data from the data folder', {skip: !(data && fs.existsSync(path.join(data, 'secrets'))) && 'нет папки данных на этом компьютере'}, () => {
+test('project has no personal data from the data folder', {skip: !pc.hasData(data) && 'нет папки данных на этом компьютере'}, () => {
   assert.deepStrictEqual(pc.leaks(pc.ROOT, pc.publicFiles(pc.ROOT), csvAll(data)), []);
 });
 
@@ -53,6 +53,27 @@ test('leaks: values from every profile of the data folder are looked for', () =>
   fs.writeFileSync(path.join(repo, 'x.md'), 'тут 2026-11-21,70,секретная заметка Бориса');
   const found = pc.leaks(repo, ['x.md'], csvAll(root));
   assert.deepStrictEqual(found.map(f => f[0]), ['x.md']);
+});
+
+test('data folder with personal data only inside profiles counts (2.0: the root has no secrets/ or CSV)', () => {
+  const profiles = require('../profiles');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-has-'));
+  assert.strictEqual(pc.hasData(root), false);
+  const p = profiles.create(root, 'Анна', '2026-11-23');
+  fs.writeFileSync(path.join(p.dir, 'body.csv'), 'date,weight_kg\n2026-11-10,75.5\n');
+  assert.strictEqual(pc.hasData(root), true);
+});
+
+test('app keys from secrets/ of the repo are looked for; files from folders only for .gitignore are reported', () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-keys-'));
+  fs.mkdirSync(path.join(repo, 'secrets'));
+  fs.writeFileSync(path.join(repo, 'secrets', 'whoop_app.json'), JSON.stringify({client_id: 'wid-APP-123456', redirect_uri: 'https://health.local/whoop'}));
+  fs.writeFileSync(path.join(repo, 'x.js'), 'const id = "wid-APP-123456";');
+  fs.writeFileSync(path.join(repo, 'y.js'), 'location = "https://health.local/whoop";');
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-keys-data-'));
+  assert.deepStrictEqual(pc.leaks(repo, ['x.js', 'y.js'], [empty]), [['x.js', 'значение из secrets/whoop_app.json репозитория']]);
+  assert.deepStrictEqual(pc.privateTracked(['secrets/whoop_app.json', 'photo-bench-own/baseline.json', 'photo-bench/x.json', 'desktop/keys.js']),
+    ['secrets/whoop_app.json', 'photo-bench-own/baseline.json']);
 });
 
 test('tracked symlinks are reported (a link carries a local path into the public repo)', () => {

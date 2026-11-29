@@ -5,7 +5,7 @@
 // зеркально. Кэш: <cacheDirs[source]>/<id>__<variant>.json (точки MediaPipe как есть, маска RLE, рамка среза, правильная поза).
 // Режим zones (scripts/photos_bench.js zones): cfg = {mode: 'zones', zonesDir, sheetsDir | null, params, jobs: [{id, file, pose, sha,
 // date, s, key}]} — замеры зон по вариантам дрожания (B.zoneVariants) → <zonesDir>/<sha>.json ({v, why, vMask, ms} и figs — макушка и
-// подошвы по маске и по краю снимка, px; без контуров; zonesDir — только вне проекта, PHOTO_BENCH_OWN); ключ не совпал — пересчёт. sheetsDir — ещё листы <sheetsDir>/<линия>.jpg (вырезки full с уточнённым контуром).
+// подошвы по маске и по краю снимка, px; без контуров; zonesDir — только в PHOTO_BENCH_OWN, не в git); ключ не совпал — пересчёт. sheetsDir — ещё листы <sheetsDir>/<линия>.jpg (вырезки full с уточнённым контуром).
 // dumpDir — ещё контуры и точки всех вариантов <dumpDir>/<sha>.json (разбор замеров в Node без снимков).
 // Не часть приложения: main.js это не подключает, в сборку не входит.
 'use strict';

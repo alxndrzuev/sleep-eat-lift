@@ -247,7 +247,7 @@ test('retry like the app: a variant without a figure is taken from the padded ru
   assert.strictEqual(m[1], a[1]);                        // нашли с первой попытки — повтора нет
 });
 
-test('bench location: public photos and their cache in the project (not in git), anything from own photos — outside it', () => {
+test('bench location: public photos and own photos — separate folders in the project, both ignored by git', () => {
   const root = path.join(__dirname, '..', '..');
   const env = Object.assign({}, process.env);
   delete env.PHOTO_BENCH; delete env.PHOTO_BENCH_OWN;
@@ -256,7 +256,7 @@ test('bench location: public photos and their cache in the project (not in git),
     {cwd: root, env, encoding: 'utf8'});
   const r = JSON.parse(out);
   assert.strictEqual(r.pub, path.join(root, 'photo-bench'));
-  assert.ok(!r.own.startsWith(root + path.sep), r.own);
+  assert.strictEqual(r.own, path.join(root, 'photo-bench-own'));
   assert.ok(r.dirs.coco.startsWith(r.pub + path.sep));
   for (const s of ['own', 'extra']) assert.ok(r.dirs[s].startsWith(r.own + path.sep), s);
   assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\/photo-bench\/$/m);

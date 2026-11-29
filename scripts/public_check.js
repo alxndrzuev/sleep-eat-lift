@@ -15,6 +15,7 @@ const store = require('../desktop/store');
 const ROOT = path.join(__dirname, '..');
 const DATE = /^\d{4}-\d{2}-\d{2}([T ][\d:.]+)?(Z|[+-]\d{2}:?\d{2})?$/;
 const SKIP = ['portal/vendor/'];
+const PRIVATE_DIRS = ['secrets/', 'photo-bench-own/'];   // в репозитории, но только в .gitignore: ключи приложений, свои снимки набора
 
 /** Все строки и числа из JSON (вглубь), кроме true/false и null. */
 function strings(v, out = []) {
@@ -85,7 +86,7 @@ function contents(root, p) {
 /** [[файл, вид]] — что из папки данных нашлось в файлах (в рабочей копии или в индексе).
  *  data — папка или список папок (корень и все профили: csv.allDirs). */
 function leaks(root, files, data) {
-  const ns = [].concat(data).flatMap(d => [...needles(d)]).map(([s, kind]) => [Buffer.from(s), kind]);
+  const ns = [].concat(data).flatMap(d => [...needles(d)]).concat([...repoSecretNeedles(root)]).map(([s, kind]) => [Buffer.from(s), kind]);
   const out = [];
   for (const p of files) {
     const bufs = contents(root, p);
@@ -100,21 +101,44 @@ function symlinks(root) {
     .filter(l => l.startsWith('120000 ')).map(l => l.slice(l.indexOf('\t') + 1));
 }
 
+/** Значения ключей приложений из secrets/ репозитория — их тоже не должно быть в публичных файлах. */
+function repoSecretNeedles(root) {
+  const out = new Map(), sec = path.join(root, 'secrets');
+  for (const f of list(sec, '.json')) {
+    let j;
+    try { j = JSON.parse(fs.readFileSync(path.join(sec, f), 'utf8')); } catch (e) { continue; }
+    for (const s of strings(j))
+      if (s.length >= 8 && !DATE.test(s) && !s.startsWith('http')) out.set(s, `значение из secrets/${f} репозитория`);
+  }
+  return out;
+}
+
+/** Файлы, которые попадут в git, из папок, которые должны быть только в .gitignore. */
+const privateTracked = files => files.filter(p => PRIVATE_DIRS.some(d => p.startsWith(d)));
+
 /** Почта для коммитов в этом репозитории — noreply GitHub. */
 function authorOk(root) {
   try { return execFileSync('git', ['config', 'user.email'], {cwd: root}).toString().trim().endsWith('@users.noreply.github.com'); }
   catch (e) { return false; }
 }
 
+/** Есть ли с чем сверять: CSV или secrets/ в корне или в любом профиле (с 2.0 всё личное — в профилях). */
+const hasData = data => !!data && fs.existsSync(data) &&
+  allDirs(data).some(d => fs.existsSync(path.join(d, 'secrets')) || list(d, '.csv').length > 0);
+
 function main() {
   const data = rootDir();
-  if (!data || (!fs.existsSync(path.join(data, 'secrets')) && !list(data, '.csv').length)) {
+  if (!hasData(data)) {
     console.log(`Папка данных не найдена (${data || 'не выбрана в SEL'}) — сверять не с чем`);
     return 0;
   }
   const files = publicFiles(ROOT);
   const found = leaks(ROOT, files, allDirs(data));
   for (const [p, kind] of found) console.log(`ЛИЧНОЕ: ${p} — ${kind}`);
+  for (const p of privateTracked(files)) {
+    console.log(`ЛИЧНОЕ: ${p} — папка не для git (должна быть в .gitignore): git rm --cached ${p}`);
+    found.push([p, 'папка не для git']);
+  }
   for (const p of symlinks(ROOT)) {
     console.log(`ЛИЧНОЕ: ${p} — ссылка в git (путь этого компьютера): git rm --cached ${p}`);
     found.push([p, 'ссылка']);
@@ -129,4 +153,4 @@ function main() {
 
 if (require.main === module) process.exit(main());
 
-module.exports = {needles, publicFiles, leaks, symlinks, authorOk, ROOT};
+module.exports = {needles, hasData, repoSecretNeedles, privateTracked, publicFiles, leaks, symlinks, authorOk, ROOT};

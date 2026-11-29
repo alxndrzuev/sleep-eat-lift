@@ -1,9 +1,8 @@
 // Ключи приложений (не пользователя): FatSecret consumer_key/secret, Whoop client_id/secret.
-// В собранном приложении — <name>_app.json рядом с main.js (кладёт scripts/prepare.js). При разработке — из <папка данных>/secrets:
-// <name>_app.json, а пока его нет — поля ключа приложения из <name>.json (FatSecret — решение пользователя 21.11.2026).
+// В собранном приложении — <name>_app.json рядом с main.js (кладёт scripts/prepare.js). При разработке и сборке — из
+// secrets/<name>_app.json в корне репозитория (в .gitignore). Это ключи программы, а не человека: в папке данных их нет.
 const fs = require('node:fs');
 const path = require('node:path');
-const datadir = require('./datadir');
 
 const FIELDS = {fatsecret: ['consumer_key', 'consumer_secret'], whoop: ['client_id', 'client_secret', 'redirect_uri']};
 
@@ -15,16 +14,12 @@ function pick(obj, fields) {
   return out;
 }
 
-/** secrets папки данных из настроек приложения (или null). */
-const dataSecrets = () => { const d = datadir.configured(); return d ? path.join(d, 'secrets') : null; };
+/** Ключи приложений для разработки и сборки: secrets/ в корне репозитория (не в git). */
+const SECRETS = path.join(__dirname, '..', 'secrets');
 
-function appKey(name, {packaged = false, here = __dirname, secrets = dataSecrets()} = {}) {
+function appKey(name, {packaged = false, here = __dirname, secrets = SECRETS} = {}) {
   const cands = [path.join(here, `${name}_app.json`)];
-  if (!packaged && secrets) {
-    cands.push(path.join(secrets, `${name}_app.json`));
-    // пока нет отдельных ключей — ключи приложений из файлов с токенами (старая раскладка папки данных; только при разработке)
-    cands.push(path.join(secrets, `${name}.json`));
-  }
+  if (!packaged && secrets) cands.push(path.join(secrets, `${name}_app.json`));
   for (const f of cands) {
     if (!fs.existsSync(f)) continue;
     const k = pick(JSON.parse(fs.readFileSync(f, 'utf8')), FIELDS[name]);
@@ -33,4 +28,4 @@ function appKey(name, {packaged = false, here = __dirname, secrets = dataSecrets
   return null;
 }
 
-module.exports = {appKey, FIELDS, pick, dataSecrets};
+module.exports = {appKey, FIELDS, pick, SECRETS};
