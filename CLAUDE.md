@@ -18,13 +18,12 @@ docs/                    ← 06 фото: как снимать и разбир�
                              sel-icon.svg — значок приложения → desktop/build/icon.png, 1024×1024, прозрачные углы
 ~/Documents/SEL/logs      ← журнал работы SEL (log.js): рядом с папкой данных, sel-ГГГГ-ММ-ДД.log, 30 дней; «Справка» →
                            «Журнал работы». Разбор сбоев — начинать отсюда. Ключи вырезаются (redact), данных из CSV не писать
-~/Documents/SEL/data      ← ВСЁ ЛИЧНОЕ (вне проекта, БЕЗ git) — корень с профилями; путь берётся из настроек приложения
+~/Documents/SEL/data      ← ВСЁ ЛИЧНОЕ И ТОЛЬКО ДЛЯ ПРИЛОЖЕНИЯ (вне проекта, БЕЗ git; для сборки и разработки — ничего) — корень с профилями; путь берётся из настроек приложения
                            (~/Library/Application Support/SEL/config.json → dataDir, текущий профиль → profile;
                            scripts/csv.js → rootDir/profileDir; HEALTH_DATA — подменить). Формат — docs/07_формат_данных.md
   README.md              ← про корень и профили (пишет приложение из desktop/root_readme.md — править там)
   sel.json               ← формат папки и версия SEL, открывавшая её последней (datadir.FORMAT): SEL не открывает папку
                            с форматом новее своего. Меняется устройство папки (X в версии) — поднять FORMAT
-  secrets/               ← ключи приложений FatSecret, Whoop (*_app.json; для сборки) — не показывать в чате
   profiles/<id>/         ← ПРОФИЛЬ = один человек (с 2.0; дизайн — specs/2026-11-23-profiles-design.md). Ниже и в тексте
                            «data/» = папка ТЕКУЩЕГО профиля. id — латиница из имени при создании, не меняется
     profile.json         ← имя профиля (пишет приложение)
@@ -54,8 +53,11 @@ scripts/                 ← Node без зависимостей (берёт м
   public_check.js        ← перед коммитом: в репозитории нет личного из папки данных, почта автора — noreply
   photos_bench.js        ← проверочный набор фото (распознавание позы, выравнивание): fetch · detect · eval → отчёт;
                            поиск фигуры — desktop/bench/ (не часть приложения) — docs/06
-photo-bench/             ← публичные фото COCO и кэш по ним для photos_bench.js (не в git; на новом компьютере — fetch --yes);
-                           всё из своих снимков — только вне проекта (~/Documents/SEL/photo-bench-own)
+photo-bench/             ← публичные фото COCO и кэш по ним для photos_bench.js (не в git; на новом компьютере — fetch --yes)
+photo-bench-own/         ← всё из своих снимков для photos_bench.js — ЛИЧНОЕ (не в git: .gitignore, public_check)
+secrets/                 ← ключи приложений FatSecret, Whoop (*_app.json) для разработки и сборки (desktop/keys.js) — не в git
+                           (.gitignore, public_check), не показывать в чате; токенов людей здесь нет — они в профилях.
+                           В git worktree этих папок нет — собирать из основной папки проекта
 dist/                    ← собранные приложения (не в git): dist/<версия>/ — release-notes.md + zip Mac + exe Windows;
                            dist/dev/ — проверочная сборка, пока есть «Не выпущено» (scripts/dist.js, тест)
 ```
@@ -88,8 +90,8 @@ dist/                    ← собранные приложения (не в gi
   Эталоны прежних Python-скриптов — `desktop/test/fixtures`; окно без клика —
   `HEALTH_DOCUMENTS=<папка> HEALTH_SMOKE=1 [HEALTH_PAGE=… HEALTH_SMOKE_JS=… HEALTH_SMOKE_SHOT=…] npx electron .`
 - Сборка: `cd desktop && npm run dist:mac` → `dist/<версия>/SEL-<версия>-mac-arm64.zip` и `…-x64.zip` + `release-notes.md` (ad-hoc подпись; собирается в
-  ~/Library/Caches/sleep-eat-lift-build — в «Документах» codesign падает). Ключи приложений берёт из `<папка данных>/secrets`:
-  FatSecret — `fatsecret_app.json`, пока нет — consumer-поля из `fatsecret.json` (временно); Whoop — `whoop_app.json`.
+  ~/Library/Caches/sleep-eat-lift-build — в «Документах» codesign падает). Ключи приложений берёт из `secrets/` проекта
+  (не в git): FatSecret — `fatsecret_app.json` (обязателен), Whoop — `whoop_app.json`.
   Windows — `npm run dist:win` (с этого Mac, без Wine) → `dist/<версия>/SEL-<версия>-win-x64.exe` (portable, без подписи — SmartScreen
   предупредит; запуск exe здесь не проверить — нужна Windows). Меню обеих систем — `menu.js` (тест).
   Проверка приватности после сборки встроена. Каждый модуль, который подключает main.js, — в `build.files` (тест)

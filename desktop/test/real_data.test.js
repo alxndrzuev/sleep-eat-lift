@@ -58,6 +58,11 @@ test('nutrition targets: kcal ≈ 4·P + 9·F + 4·C', {skip}, () => {
 });
 
 test('program folders have no personal files', () => {
-  for (const rel of ['data', 'secrets', 'logs', 'inbox', 'portal/meta.json', 'portal/data.js'])
+  for (const rel of ['data', 'logs', 'inbox', 'portal/meta.json', 'portal/data.js'])
     assert.ok(!fs.existsSync(path.join(ROOT, rel)), `${rel} должно лежать в папке данных`);
+  // secrets/ проекта (не в git) — только ключи приложений для сборки; токены людей — в папке данных, в профиле
+  const sec = path.join(ROOT, 'secrets');
+  if (fs.existsSync(sec))
+    for (const f of fs.readdirSync(sec).filter(f => f !== '.DS_Store'))
+      assert.match(f, /^[a-z]+_app\.json$/, `secrets/${f}: в проекте — только ключи приложений, токены — в папке данных`);
 });

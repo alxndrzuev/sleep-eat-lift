@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Проверочный набор фото (docs/superpowers/specs/2026-11-27-photo-recognition-design.md, docs/06 → «Проверочный набор»).
 // Где лежит: публичные фото и их кэш — в проекте, photo-bench/ (в .gitignore; PHOTO_BENCH — другая папка; на другом
-// компьютере — `fetch --yes`, потом `detect`). Всё, что получено из снимков пользователя (свои, доснятые), — только вне
-// проекта: PHOTO_BENCH_OWN, по умолчанию ~/Documents/SEL/photo-bench-own (личное в проект не кладём — CLAUDE.md).
+// компьютере — `fetch --yes`, потом `detect`). Всё, что получено из снимков пользователя (свои, доснятые), — отдельно,
+// не в git: PHOTO_BENCH_OWN, по умолчанию photo-bench-own/ в корне репозитория (в .gitignore; public_check следит, что не в git).
 //
 //   node scripts/photos_bench.js detect [--source coco|own|extra|all] (по умолчанию coco) [--profile <id>] [--limit N] [--min-detect X] [--side N] [--pad P]
 //        поиск фигуры (Electron без окна, библиотеки приложения) → кэш; уже посчитанное не повторяет. Как в приложении:
@@ -36,7 +36,7 @@ const Z = globalThis.PhotosZones;                       // подключает 
 
 const ROOT = path.join(__dirname, '..');
 const BENCH = process.env.PHOTO_BENCH || path.join(ROOT, 'photo-bench');
-const PRIVATE = process.env.PHOTO_BENCH_OWN || path.join(os.homedir(), 'Documents', 'SEL', 'photo-bench-own');
+const PRIVATE = process.env.PHOTO_BENCH_OWN || path.join(__dirname, '..', 'photo-bench-own');
 const SOURCES = ['coco', 'own', 'extra'];
 const MODEL = 'pose_landmarker_full';
 
