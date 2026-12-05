@@ -53,7 +53,7 @@
   - `printToPDF({pageSize:'A4', printBackground:true})` → `<temp>/SEL-share/<имя>.pdf`;
   - Mac — `new ShareMenu({filePaths:[f]}).popup({browserWindow})`; иначе — `dialog.showSaveDialog` (имя по умолчанию)
     и запись туда;
-  - `<temp>/SEL-share` удаляется при запуске и выходе SEL.
+  - `<temp>/SEL-share`: PDF старше 10 минут удаляются перед каждым новым (SEL в трее может не выходить днями), вся папка — при запуске и выходе SEL.
 - `share.js` — в `build.files` (тест), пункт в «Не выпущено» → «Новое».
 
 ## Оставлено строителю

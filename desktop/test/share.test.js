@@ -90,6 +90,16 @@ test('pdf: not a report or too big → error, no window; print failure still clo
   assert.ok(f.seen.windows[0].closed);
 });
 
+test('pdf: PDFs shared more than 10 minutes ago are removed before the new one (SEL may run for days in the tray)', async () => {
+  const {electron} = fake(), t = tmp(), d = path.join(t, 'SEL-share');
+  fs.mkdirSync(d);
+  fs.writeFileSync(path.join(d, 'old.pdf'), 'x'); fs.writeFileSync(path.join(d, 'fresh.pdf'), 'x');
+  const old = (Date.now() - 11 * 60e3) / 1000;
+  fs.utimesSync(path.join(d, 'old.pdf'), old, old);
+  await share.pdf({html: HTML, name: 'new.pdf', win: {}, electron, platform: 'darwin', tmp: t});
+  assert.deepStrictEqual(fs.readdirSync(d).sort(), ['fresh.pdf', 'new.pdf']);
+});
+
 test('clean removes SEL-share with its files; missing folder is fine', () => {
   const t = tmp();
   fs.mkdirSync(path.join(t, 'SEL-share'));

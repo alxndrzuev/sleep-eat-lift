@@ -45,6 +45,14 @@ test('days: logged day with totals and meals, empty past day, today empty, futur
   assert.doesNotMatch(t, /мимо цели/);
 });
 
+test('day with products but no total is shown with its products, not as «не записывал»', () => {
+  const days = empty('2026-12-07');
+  days[0] = {date: '2026-12-07', status: 'empty', meals};
+  const t = text(html({days, today: '2026-12-08'}));
+  assert.match(t, /Пн 7 дек — ккал · Б — Ж — У — Завтрак Овсянка/);
+  assert.doesNotMatch(t, /Пн 7 дек — не записывал/);
+});
+
 test('text from CSV and profile name is escaped; document is static with a CSP', () => {
   const days = empty('2026-12-07');
   days[0] = {date: '2026-12-07', status: 'near', k: 2000, p: 1, f: 1, c: 1, meals: [['other', 'Перекус', [{name: '<b>&"x\'', amount: '<i>'}]]]};

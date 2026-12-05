@@ -34,13 +34,14 @@ const FoodReport = (() => {
 
   function day(d, today) {
     const head = `${WD[D(d.date).getUTCDay()]} ${short(d.date)}`;
-    if (!d.k) return `<section class="day empty"><h3><span class="dt">${head}</span> <span class="note">— ${d.date === today ? 'сегодня — пока пусто' : 'не записывал'}</span></h3></section>`;
-    const col = (ST[d.status] || ST.partial)[0];
-    const body = d.meals && d.meals.length
+    const has = d.meals && d.meals.length;   // продукты без итога (итог дня не пришёл) — день всё равно записан
+    if (!d.k && !has) return `<section class="day empty"><h3><span class="dt">${head}</span> <span class="note">— ${d.date === today ? 'сегодня — пока пусто' : 'не записывал'}</span></h3></section>`;
+    const dot = d.k ? `<i style="background:${(ST[d.status] || ST.partial)[0]}"></i>` : '';
+    const body = has
       ? d.meals.map(([, label, items]) => `<div class="meal"><div class="ml">${esc(label)}</div><div class="it">` +
           items.map(x => `${esc(x.name)}${x.amount ? ` <span>${esc(x.amount)}</span>` : ''}`).join(' · ') + '</div></div>').join('')
       : '<div class="note">продукты не загружены</div>';
-    return `<section class="day"><h3><i style="background:${col}"></i><span class="dt">${head}</span> ` +
+    return `<section class="day"><h3>${dot}<span class="dt">${head}</span> ` +
       `<span class="tot">${n(d.k)} ккал · Б ${n(d.p)} Ж ${n(d.f)} У ${n(d.c)}</span></h3>${body}</section>`;
   }
 

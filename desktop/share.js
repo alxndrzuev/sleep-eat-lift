@@ -1,7 +1,8 @@
 // «Поделиться» PDF (страница «Питание» → окно «Подробно»): HTML отчёта (portal/foodreport.js) печатается в скрытом окне
 // без JavaScript, без preload и без сети в PDF; на Mac — системное меню «Поделиться» с этим файлом, на Windows — «Сохранить».
-// SEL сама ничего не отправляет: адресата выбирает человек. Файл для меню — во временной папке SEL-share, её чистят
-// запуск и выход SEL (сразу нельзя: Почта и AirDrop читают файл уже после выбора). Electron передаёт main.js (тест —
+// SEL сама ничего не отправляет: адресата выбирает человек. Файл для меню — во временной папке SEL-share: PDF старше
+// 10 минут удаляются перед каждым новым, вся папка — при запуске и выходе SEL (сразу нельзя: Почта и AirDrop читают
+// файл уже после выбора). Electron передаёт main.js (тест —
 // test/share.test.js).
 const fs = require('node:fs');
 const os = require('node:os');
@@ -19,6 +20,15 @@ function safeName(name) {
 const dir = (tmp = os.tmpdir()) => path.join(tmp, 'SEL-share');
 /** Удалить временную папку со всеми файлами (нет — не ошибка). */
 function clean(tmp) { fs.rmSync(dir(tmp), {recursive: true, force: true}); }
+
+const KEEP = 10 * 60e3;   // столько живёт PDF после «Поделиться»: Почте и AirDrop хватает; SEL в трее может не выходить днями
+/** Удалить из временной папки PDF старше KEEP (перед новым). */
+function prune(tmp, now = Date.now()) {
+  for (const f of fs.readdirSync(dir(tmp))) {
+    const p = path.join(dir(tmp), f);
+    try { if (now - fs.statSync(p).mtimeMs > KEEP) fs.rmSync(p, {force: true}); } catch { /* уже удалён */ }
+  }
+}
 
 const PARTITION = 'sel-share';   // своя сессия в памяти: без app:// и без чужих куки
 
@@ -42,6 +52,7 @@ async function pdf({html, name, win, electron, platform = process.platform, tmp,
   const bytes = await print(html, electron);
   if (platform === 'darwin') {
     fs.mkdirSync(dir(tmp), {recursive: true});
+    prune(tmp);
     const f = path.join(dir(tmp), file);
     fs.writeFileSync(f, bytes);
     new electron.ShareMenu({filePaths: [f]}).popup({browserWindow: win});
