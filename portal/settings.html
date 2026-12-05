@@ -302,7 +302,7 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
   for (const name of ['fatsecret', 'whoop']) {
     $('#' + name + ' .connect').onclick = async () => err(name, await H.connect(name));
     $('#' + name + ' .disconnect').onclick = () => H.disconnect(name);
-    const rf = $('#' + name + ' .refresh'); if (rf) rf.onclick = () => H.update();
+    const rf = $('#' + name + ' .refresh'); if (rf) rf.onclick = () => { window.selEditing = false; H.update(); };   // сами попросили — перезагрузить
   }
   $('#fscodebtn').onclick = async () => {
     if (codeBusy) return;
@@ -326,15 +326,17 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
   };
   $('#fslinkcancel').onclick = () => H.fatsecretLinkCancel();
 
-  // цели: подсказки в полях — значения, действующие на выбранную дату (как их возьмёт сохранение: последняя строка
-  // targets.csv и goal_weight.csv не позже этой даты); пустое поле при сохранении = это значение
+  // цели: подсказки в полях — значения, действующие на выбранную дату (как их возьмёт сохранение: по каждой колонке
+  // targets.csv — последнее значение не позже этой даты; goal_weight.csv — последняя строка); пустое поле = это значение
   const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const lastOn = (rows, k, ds) => rows.filter(r => r[k] <= ds).sort((a, b) => (a[k] < b[k] ? -1 : 1)).pop() || {};
   let t = {};
   const hint = v => v != null ? String(v).replace('.', ',') : '—';
   function hints() {
     const ds = $('#date').value || iso(new Date());
-    t = lastOn(DATA.targets, 'start', ds);
+    t = {};                                                    // по каждой колонке — последнее значение не позже даты
+    for (const r of DATA.targets.filter(r => r.start <= ds).sort((a, b) => (a.start < b.start ? -1 : 1)))
+      for (const [k, v] of Object.entries(r)) if (v != null && v !== '') t[k] = v;
     for (const k of ['protein', 'fat', 'carbs']) $('#' + k).placeholder = hint(t[k]);
     for (const [id, col] of [['sleep', 'sleep_h'], ['strength', 'strength_wk'], ['cardio', 'cardio_wk']]) $('#' + id).placeholder = hint(t[col]);
     $('#goalWeight').placeholder = hint(lastOn(DATA.goal_weight, 'date', ds).goal_weight_kg);

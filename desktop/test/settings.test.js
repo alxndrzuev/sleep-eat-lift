@@ -112,12 +112,16 @@ test('kcal computed from macros: 4·Б + 9·Ж + 4·У (blank macros taken from 
 });
 
 // ---------- цели сна и тренировок ----------
-test('sleep goal alone keeps nutrition and workout goals', () => {
+test('sleep goal alone: only sleep in the new row — nutrition and workouts are inherited, not re-assigned', () => {
   const dir = tmp();
   store.upsert(dir, 'targets.csv', {'2026-01-01': {protein: 120, fat: 60, carbs: 270, kcal: 2100, strength_wk: 2, cardio_wk: 2}});
   assert.deepStrictEqual(settings.saveTargets(dir, {sleep: '7,5'}, '2026-11-21'), {ok: true});
   const r = store.read(dir, 'targets.csv').find(x => x.start === '2026-11-21');
-  assert.deepStrictEqual([r.sleep_h, r.protein, r.fat, r.carbs, r.kcal, r.strength_wk, r.cardio_wk], ['7.5', '120', '60', '270', '2100', '2', '2']);
+  assert.deepStrictEqual([r.sleep_h, r.protein, r.fat, r.carbs, r.kcal, r.strength_wk, r.cardio_wk], ['7.5', '', '', '', '', '', '']);
+  // потом задним числом сменили питание (с 01.06) — смена сна 21.11 его не отменяет
+  settings.saveTargets(dir, {date: '2026-06-01', protein: 150}, '2026-11-21');
+  const food = store.read(dir, 'targets.csv').find(x => x.start === '2026-06-01');
+  assert.deepStrictEqual([food.protein, food.fat, food.carbs, food.kcal, food.sleep_h], ['150', '60', '270', '2220', '']);
   settings.saveTargets(dir, {date: '2026-11-21', cardio: 3}, '2026-11-21');          // та же дата — правим строку, сон остаётся
   const r2 = store.read(dir, 'targets.csv').find(x => x.start === '2026-11-21');
   assert.deepStrictEqual([r2.sleep_h, r2.strength_wk, r2.cardio_wk], ['7.5', '2', '3']);

@@ -112,3 +112,16 @@ test('a response without a records list is an error, not «nothing there» (work
   assert.strictEqual(r.ok, false);
   assert.deepStrictEqual(store.read(dir, 'whoop_workouts.csv').map(w => w.id), ['w-old']);
 });
+
+test('day = date of waking after the main sleep (night shift); workout minutes are whole, 19:40 is not cardio', () => {
+  const cycle = (id, start) => ({id, start, end: null, timezone_offset: '+03:00', score_state: 'SCORED', score: {strain: 5, kilojoule: 8368}});
+  const sleep = (cycle_id, start, end) => ({id: 's' + cycle_id, cycle_id, start, end, timezone_offset: '+03:00', nap: false, score_state: 'SCORED',
+    score: {stage_summary: {total_light_sleep_time_milli: 3600000}, sleep_performance_percentage: 90}});
+  // спал с 15:30 до 00:30 (по местному), потом следующий такой же сон — разные дни, ни один не затирает другой
+  const r = whoop.toRows([cycle(1, '2026-11-19T12:30:00.000Z'), cycle(2, '2026-11-20T12:30:00.000Z'), cycle(3, '2026-11-21T20:30:00.000Z')], [],
+    [sleep(1, '2026-11-19T12:30:00.000Z', '2026-11-19T21:30:00.000Z'), sleep(2, '2026-11-20T12:30:00.000Z', '2026-11-20T21:30:00.000Z')], [
+      {id: 7, start: '2026-11-20T15:00:00.000Z', end: '2026-11-20T15:19:40.000Z', timezone_offset: '+03:00', sport_name: 'running', score_state: 'SCORED', score: {strain: 6}}]);
+  assert.deepStrictEqual(Object.keys(r.daily).sort(), ['2026-11-20', '2026-11-21', '2026-11-22'], 'без сна — начало цикла + 8 ч');
+  assert.strictEqual(r.daily['2026-11-20'].wake, '00:30');
+  assert.strictEqual(r.workouts['7'].duration_min, 19);
+});

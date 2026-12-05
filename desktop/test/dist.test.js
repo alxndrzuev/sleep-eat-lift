@@ -54,12 +54,20 @@ test('collect: builds of this version + notes into dist/<version>/, dev removed,
     fs.writeFileSync(path.join(build, f), f);
   fs.writeFileSync(path.join(out, 'dev', 'SEL-0.0.1-mac-x64.zip'), 'old dev');
   fs.writeFileSync(path.join(out, '0.0.1', 'SEL-0.0.1-mac-x64.zip'), 'old');
-  const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'collect.js')], {encoding: 'utf8',
-    env: Object.assign({}, process.env, {HEALTH_BUILD_DIR: build, HEALTH_DIST_DIR: out})});
+  const run = (platform, code) => spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'collect.js'), platform], {encoding: 'utf8',
+    env: Object.assign({}, process.env, {HEALTH_BUILD_DIR: build, HEALTH_DIST_DIR: out, HEALTH_BUILD_CODE: code})});
+  const ls = () => fs.readdirSync(path.join(out, t.folder)).filter(f => f !== 'build.json').sort();
+  let r = run('mac', 'A');
   assert.strictEqual(r.status, 0, r.stderr);
-  assert.deepStrictEqual(fs.readdirSync(path.join(out, t.folder)).sort(),
-    [`SEL-${version}-mac-arm64.zip`, `SEL-${version}-win-x64.exe`, dist.NOTES].sort());
+  assert.deepStrictEqual(ls(), [`SEL-${version}-mac-arm64.zip`, dist.NOTES].sort(), 'только своя платформа: exe в кэше — от прежней сборки');
   assert.strictEqual(fs.readFileSync(path.join(out, t.folder, dist.NOTES), 'utf8'), dist.notes(t));
   assert.ok(fs.existsSync(path.join(out, '0.0.1', 'SEL-0.0.1-mac-x64.zip')), 'старые версии не трогаем');
   if (t.folder !== 'dev') assert.ok(!fs.existsSync(path.join(out, 'dev')), 'после выпуска dev не нужна');
+  r = run('win', 'A');                                          // тот же код — обе сборки рядом
+  assert.deepStrictEqual(ls(), [`SEL-${version}-mac-arm64.zip`, `SEL-${version}-win-x64.exe`, dist.NOTES].sort());
+  r = run('mac', 'B');                                          // код поменялся, пересобрали только Mac — старой Windows рядом нет
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.deepStrictEqual(ls(), [`SEL-${version}-mac-arm64.zip`, dist.NOTES].sort());
+  assert.match(r.stdout, /win-x64\.exe — собрана из прежнего кода/);
+  assert.notStrictEqual(run('', 'B').status, 0, 'без платформы — ошибка');
 });

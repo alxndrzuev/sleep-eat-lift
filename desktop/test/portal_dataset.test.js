@@ -121,6 +121,15 @@ test('food targets: only rows with macros, repeated macros collapsed', () => {
   assert.deepStrictEqual(build(raw({targets: [tg('2026-07-01', {sleep_h: 8})]})).food_targets, []);
 });
 
+test('food targets: a row with only protein keeps fat and carbs of the target in effect, kcal recounted', () => {
+  const d = build(raw({targets: [tg('2026-01-01', {kcal: 2100, protein: 120, fat: 60, carbs: 270}), tg('2026-08-01', {protein: 140})]}));
+  assert.deepStrictEqual(d.food_targets.map(t => [t.start, t.kcal, t.protein, t.fat, t.carbs]),
+    [['2026-01-01', 2100, 120, 60, 270], ['2026-08-01', 2180, 140, 60, 270]]);
+  // только калории (без БЖУ) — БЖУ прежние, калории как заданы
+  const k = build(raw({targets: [tg('2026-01-01', {kcal: 2100, protein: 120, fat: 60, carbs: 270}), tg('2026-08-01', {kcal: 2400})]}));
+  assert.deepStrictEqual(k.food_targets.map(t => [t.kcal, t.protein]), [[2100, 120], [2400, 120]]);
+});
+
 test('read errors and sync times go through to pages', () => {
   const d = build(Object.assign(raw(), {errors: ['body.csv: заголовок «x»'], sync: {whoop: '2026-11-21T08:00:00.000Z'}}));
   assert.deepStrictEqual(d.errors, ['body.csv: заголовок «x»']);

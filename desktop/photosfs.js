@@ -10,11 +10,13 @@ function safe(root, rel, allowRoot = false) {
   if (rel === '' || parts.some(p => !p || p === '.' || p === '..' || p.includes('\\') || p.includes('\0')) || path.isAbsolute(rel))
     throw new Error('недопустимый путь: ' + rel);
   const p = path.join(root, ...parts);
-  const realRoot = fs.realpathSync(root);
+  // корень — папка photos внутри настоящей папки профиля: если сама photos — ссылка наружу, её цель корнем не считается
+  const parent = path.dirname(root), realParent = fs.realpathSync(parent), realRoot = path.join(realParent, path.basename(root));
   let probe = p;                                    // ближайший существующий предок не должен уводить наружу (симлинки)
   while (!fs.existsSync(probe)) probe = path.dirname(probe);
   const real = fs.realpathSync(probe);
-  if (real !== realRoot && !real.startsWith(realRoot + path.sep)) throw new Error('недопустимый путь: ' + rel);
+  const ok = real === realRoot || real.startsWith(realRoot + path.sep) || (probe === parent && real === realParent);   // photos ещё нет
+  if (!ok) throw new Error('недопустимый путь: ' + rel);
   return p;
 }
 
@@ -54,4 +56,22 @@ function exists(root, rel) {
   return !fs.existsSync(p) ? null : fs.statSync(p).isDirectory() ? 'directory' : 'file';
 }
 
-module.exports = {list, read, write, mkdir, remove, exists, safe};
+const INDEX_HEAD = 'window.PHOTOS_INDEX = ';
+/** Индекс фото (photos/photos.js, «window.PHOTOS_INDEX = {…};») → скрипт для страницы, собранный заново из одних данных:
+ *  что бы ни лежало в файле (профиль от другого человека, восстановленная копия), странице не выполнится ничего, кроме
+ *  присваивания JSON. Нет файла — undefined; не разбирается — undefined и error (страница его не перезапишет: photos_app
+ *  читает индекс заново и откажется). → {js, error?}. */
+function indexScript(root) {
+  const f = path.join(root, 'photos.js');
+  let text;
+  try { text = fs.readFileSync(safe(root, 'photos.js')); } catch (e) { return {js: INDEX_HEAD + 'undefined;\n'}; }
+  text = text.toString('utf8');
+  const m = /PHOTOS_INDEX\s*=\s*([\s\S]*?);\s*$/.exec(text);
+  let j = null;
+  try { j = m && JSON.parse(m[1]); } catch (e) { /* ниже */ }
+  if (!j || typeof j !== 'object' || Array.isArray(j) || !j.photos || typeof j.photos !== 'object' || Array.isArray(j.photos))
+    return {js: INDEX_HEAD + 'undefined;\n', error: `${path.basename(f)}: не индекс фото`};
+  return {js: INDEX_HEAD + JSON.stringify(j) + ';\n'};
+}
+
+module.exports = {list, read, write, mkdir, remove, exists, safe, indexScript};

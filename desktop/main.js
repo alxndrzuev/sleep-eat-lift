@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const store = require('./store');
-const {resolve, inside, isDataJs, CSP} = require('./protocol');
+const {resolve, inside, isDataJs, isPhotosIndex, CSP} = require('./protocol');
 const oauthwin = require('./oauthwin');
 const fatsecret = require('./fatsecret');
 const whoop = require('./whoop');
@@ -170,6 +170,14 @@ async function makeFatSecretLink() {
 }
 
 function reload() { if (win && !win.isDestroyed()) win.webContents.reload(); }
+/** Перезагрузка после фонового обновления: на странице несохранённый ввод (nav.js → selEditing) — не трогаем, новые данные
+ *  будут после сохранения или «Обновить» под заголовком. */
+function reloadIfIdle() {
+  if (!win || win.isDestroyed()) return;
+  win.webContents.executeJavaScript('!!window.selEditing', true)
+    .then(editing => { if (editing) log.info('на странице несохранённый ввод — после обновления не перезагружаю'); else reload(); })
+    .catch(() => reload());
+}
 
 /** Итог входа в сервис — в журнал (без ключей: только ok / отмена / код / текст ошибки). */
 function logSignIn(what, r) {
@@ -183,7 +191,7 @@ function logSignIn(what, r) {
 // где включили), сдвиг часов весов. Рост, год рождения и пол для жира — в профиле (profiles.person, «Настройки» → «Общие»).
 // Слушатель работает, пока весы включены или идёт проверка.
 const SCALE_BIN = app.isPackaged ? path.join(process.resourcesPath, 'selscale') : path.join(__dirname, 'native', 'build', 'selscale');
-const SCALE_DEF = {enabled: false, type: 'xiaomi-mibfs2', profile: null, offset: null};
+const SCALE_DEF = {enabled: false, type: 'xiaomi-mibfs2', profile: null, offset: null, device: null, offsets: {}};
 let scaleMem = {};                               // проверочный запуск — настройки приложения не трогаем
 let scaleState = null, scaleTesting = false;
 const scaleCfg = () => Object.assign({}, SCALE_DEF, TEST ? scaleMem : datadir.readCfg(app.getPath('userData')).scale || {});
@@ -198,24 +206,42 @@ function scaleProfile(c = scaleCfg()) {
   return c.enabled && c.profile && ROOT && (!c.root || c.root === ROOT) && profiles.readMeta(ROOT, c.profile) ? c.profile : null;
 }
 
-const scaleRx = scale.createReceiver({offset: scaleCfg().offset, onOffset: o => saveScaleCfg({offset: o}), save: m => {
+// Весы одной модели рядом (у соседей) шлют пакеты той же службы: различаем их по устройству (p от selscale). У каждых —
+// свой приём и свой сдвиг часов; пишут только «свои» весы — c.device, привязка к первым, с которых пришёл замер после
+// включения (выключить и включить — привязаться заново).
+const scaleRxs = new Map();
+function scaleRx(dev) {
+  if (!scaleRxs.has(dev)) {
+    const c = scaleCfg(), own = !c.device || c.device === dev;
+    scaleRxs.set(dev, scale.createReceiver({offset: (c.offsets || {})[dev] ?? (own ? c.offset : null),
+      onOffset: o => saveScaleCfg({offsets: Object.assign({}, scaleCfg().offsets, {[dev]: o})}),
+      save: m => scaleSave(m, dev)}));
+  }
+  return scaleRxs.get(dev);
+}
+function scaleSave(m, dev) {
   if (scaleTesting) return;                       // «Проверить весы» ничего не записывает (и после проверки повтор не запишет)
   const c = scaleCfg(), id = scaleProfile(c);
   if (!id) return;
+  const own = scale.ownDevice(c.device, dev);
+  if (!own.write) { log.info('замер с других весов рядом — не записан', {profile: id}); return; }
+  if (own.bind) { saveScaleCfg({device: dev}); log.info('весы привязаны к устройству', {profile: id}); }
   let r;
   try { r = scale.record(profiles.dir(ROOT, id), m, profiles.person(ROOT, id)); }
   catch (e) { log.warn('вес с весов не записан: ошибка', {profile: id, error: e.message}); pushScale(); throw e; }   // повтор пакета — ещё попытка
   if (r.written) log.info('вес с весов записан', {profile: id});               // без даты и веса: в журнал — не данные
   else if (r.why === 'far') log.info('вес с весов не записан: далеко от прежнего (кто-то другой?)', {profile: id});
   pushScale();
-}});
+}
 
 const scaleCtl = scalectl.create({bin: SCALE_BIN, log,
   onState: v => { if (v !== scaleState) { scaleState = v; log.info('весы: ' + v); pushScale(); } },
   onPacket: p => {
     const c = scaleCfg(), t = scale.TYPES[c.type];
     if (!t || p.u !== t.uuid) return;
-    const x = scaleRx.packet(p.d, p.at);
+    let x;
+    try { x = scaleRx(p.p || '?').packet(p.d, p.at); }
+    catch (e) { return; }                          // запись не удалась — уже в журнале; повтор пакета — ещё попытка
     if (!x || !scaleTesting || !win || win.isDestroyed()) return;
     const who = scaleProfile(c) || PROFILE, pp = who ? profiles.person(ROOT, who) : {};   // проверка — по профилю весов или открытому
     const age = pp.birthYear ? p.at.getFullYear() - pp.birthYear : null;
@@ -246,7 +272,7 @@ function pushScale() { if (win && !win.isDestroyed() && DATA) win.webContents.se
 /** Сохранить из «Настроек»: включить (весы — в открытый профиль) / выключить, «перенести сюда», тип. */
 function saveScale(v = {}) {
   const patch = {};
-  if ('enabled' in v) { patch.enabled = !!v.enabled; if (v.enabled) Object.assign(patch, {profile: need() && PROFILE, root: ROOT}); }
+  if ('enabled' in v) { patch.enabled = !!v.enabled; if (v.enabled) Object.assign(patch, {profile: need() && PROFILE, root: ROOT, device: null}); }
   if (v.here) { need(); Object.assign(patch, {profile: PROFILE, root: ROOT, enabled: true}); }
   if ('type' in v) { if (!scale.TYPES[v.type]) throw new Error('Неизвестный тип весов'); patch.type = v.type; }
   saveScaleCfg(patch);
@@ -372,7 +398,7 @@ async function updateAll(first) {
     pushStatus();
     r = await p;
   } finally { pushStatus(); }                     // кнопки не останутся в «обновляю», даже если обход упал
-  if (!r.busy && Object.keys(r).length) reload();
+  if (!r.busy && Object.keys(r).length) reloadIfIdle();
   return r;
 }
 
@@ -558,10 +584,19 @@ function serve(req) {
     return new Response(js, {headers: {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store',
                                        'Content-Security-Policy': CSP}});
   }
+  if (isPhotosIndex(req.url)) {                        // индекс фото — данными, а не скриптом из папки данных
+    if (!DATA) return new Response('Not found', {status: 404});
+    let r;
+    try { r = photosfs.indexScript(path.join(DATA, 'photos')); } catch (e) { r = {js: 'window.PHOTOS_INDEX = undefined;\n', error: e.message}; }
+    if (r.error) log.warn('индекс фото не читается', {profile: PROFILE, error: r.error});
+    return new Response(r.js, {headers: {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store',
+                                         'Content-Security-Policy': CSP}});
+  }
   const p = resolve(req.url, PORTAL, DATA || ROOT);       // без профиля фото не отдаём: ниже разрешён только PORTAL
   if (!p || !fs.existsSync(p)) return new Response('Not found', {status: 404});
   const real = fs.realpathSync(p);                       // симлинк наружу разрешённой папки — не отдаём
-  const bases = (DATA ? [PORTAL, path.join(DATA, 'photos')] : [PORTAL]).map(b => fs.existsSync(b) ? fs.realpathSync(b) : b);
+  // папка фото — внутри настоящей папки профиля: если photos сама ссылка наружу, её цель разрешённой не считается
+  const bases = [fs.realpathSync(PORTAL), ...(DATA && fs.existsSync(DATA) ? [path.join(fs.realpathSync(DATA), 'photos')] : [])];
   if (!bases.some(b => inside(b, real))) return new Response('Not found', {status: 404});
   return net.fetch(pathToFileURL(real).toString()).then(r => new Response(r.body, {
     status: r.status, headers: {'Content-Type': r.headers.get('Content-Type') || '', 'Cache-Control': 'no-store',

@@ -156,11 +156,19 @@ function readCache(dirs) {
   return out;
 }
 
+/** Записи кэша только про нынешние снимки (тот же sha и параметры): старые записи заменённых снимков и одноимённые
+ *  другого профиля в оценку не идут. */
+function freshFor(o, recs) {
+  const p = params(o).p, by = new Map(jobs(o).map(j => [`${j.source}|${j.id}`, j]));
+  return recs.filter(r => B.cacheFresh(r, by.get(`${r.source}|${r.id}`), p));
+}
+
 /** Кэш поиска под параметры; без --pad и --no-retry — с повтором с полем, как в приложении. */
 function cacheEntries(o) {
-  const entries = readCache(params(o).dirs);
+  const entries = freshFor(o, readCache(params(o).dirs));
   if (entries.length && !o.pad && !o['no-retry']) {
-    const retry = readCache(params(Object.assign({}, o, {pad: globalThis.PhotosCore.DETECT.retryPad})).dirs);
+    const po = Object.assign({}, o, {pad: globalThis.PhotosCore.DETECT.retryPad});
+    const retry = freshFor(po, readCache(params(po).dirs));
     if (retry.length) return B.mergeRetry(entries, retry);
     console.warn('нет прогона с полем — оценка без повтора (node scripts/photos_bench.js detect)');
   }

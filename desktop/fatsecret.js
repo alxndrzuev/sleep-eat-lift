@@ -206,16 +206,21 @@ async function update({dir, app, user, months: [a, b], fetch, timeout, today = n
     throw e;
   }
   store.upsert(dir, 'nutrition_daily.csv', food);
+  // день, где раньше были продукты из FatSecret, а теперь дневник пуст (всё удалили) и месяц не прислал итога, — убрать и
+  // старый итог: иначе день так и считался бы полным. Только при таком доказательстве: прочие строки (и ручные) не трогаем
+  const inDays = new Set(days), gotDays = new Set(got.map(r => r.date)), asked = new Set(months(a, b));
+  const emptied = new Set(store.read(dir, 'food_entries.csv').map(r => r.date)
+    .filter(d => inDays.has(d) && !gotDays.has(d) && !(d in food) && asked.has(d.slice(0, 7))));
+  if (emptied.size) store.write(dir, 'nutrition_daily.csv', store.read(dir, 'nutrition_daily.csv').filter(r => !emptied.has(r.date)));
   // день с весом с весов (scale.js, пометка «Весы») FatSecret не перезаписывает
   const have = new Map(store.read(dir, 'body.csv').map(r => [r.date, r.note]));
   store.upsert(dir, 'body.csv', Object.fromEntries(Object.entries(wt).filter(([d]) => have.get(d) !== 'Весы')
     .map(([d, kg]) => [d, have.has(d) ? {weight_kg: kg} : {weight_kg: kg, note: 'FatSecret'}])));
   // продукты скачанных дней заменяются целиком: удалённые в дневнике записи убираются, у изменённых не остаётся старых
   // клетчатки, сахара и порции (upsert пустое не затирает — поэтому строки этих дней пишутся заново)
-  const inDays = new Set(days);
   const keep = store.read(dir, 'food_entries.csv').filter(r => !inDays.has(r.date));
   store.write(dir, 'food_entries.csv', keep.concat(got.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v == null ? '' : typeof v === 'number' ? store.fmtNum(v) : String(v)])))));
-  return {ok: true, days: Object.keys(food).length, weights: Object.keys(wt).length, entries: got.length};
+  return {ok: true, days: Object.keys(food).length, weights: Object.keys(wt).length, entries: got.length, ...(emptied.size ? {emptied: [...emptied]} : {})};
 }
 
 module.exports = {FatSecretError, signedUrl, enc, call, requestToken, authorizeUrl, accessToken, exchangeCode, link, month, weights, months, update, amount, entries, entryDays, CALLBACK, TEXTS};

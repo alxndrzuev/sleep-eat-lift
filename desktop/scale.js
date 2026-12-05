@@ -39,15 +39,17 @@ function fatPct({kg, impedance, height, age, sex}) {
   return fat > 0 ? round(fat, 1) : null;
 }
 
-/** Приём замеров. Весы шлют один замер десятки раз (пока стоите и ещё минуты после); замер готов, когда пришло «сошли» при
- *  устоявшемся весе — save({at, kg, impedance}) один раз на замер. Часы весов не настроены, но идут ровно: пока вес не устоялся,
+/** Приём замеров одних весов. Весы шлют один замер десятки раз (пока стоите и ещё минуты после); замер готов, когда вес
+ *  устоялся и сопротивление измерено (Mac мог уснуть до «сошли») или пришло «сошли» при устоявшемся весе —
+ *  save({at, kg, impedance}) один раз на замер. Часы весов не настроены, но идут ровно: пока вес не устоялся,
  *  в пакете — текущее время весов, по нему узнаём сдвиг (offset, мс; onOffset — запомнить). Время замера — часы весов + сдвиг
  *  (так и после сна Mac время верное); сдвига ещё нет — время приёма. */
 const CLOCK_SLACK = 24 * 3600e3;                   // замер старше суток по часам весов — часы весов сбились (замена батареек)
+const SAME_MS = 10 * 60e3;                         // тот же вес и сопротивление в пределах 10 минут — тот же замер
 
 function createReceiver({save, offset = null, onOffset = () => {}}) {
   const seen = new Set();
-  let off = offset;
+  let off = offset, done = null;                    // done — последний записанный замер {kg, impedance, t}
   return {
     packet(hex, at = new Date()) {
       const p = parse(hex);
@@ -58,14 +60,19 @@ function createReceiver({save, offset = null, onOffset = () => {}}) {
         if (off == null || Math.abs(o - off) > 60e3) onOffset(o);
         off = o;
       }
-      if (!p.removed || !p.stable) return p;
+      if (!p.stable || !(p.removed || p.impedance != null)) return p;
       const key = `${p.clock}|${p.kg}`;
       if (seen.has(key)) return p;
       // время по часам весов + сдвиг; после замены батареек часы весов сбрасываются, а сдвиг ещё прежний — тогда время приёма
       let when = off != null && Number.isFinite(t) ? new Date(t + off) : at;
       if (when > at.getTime() + 60e3 || at - when > CLOCK_SLACK) when = at;
+      // «сошли» после уже записанного готового замера (то же взвешивание: часы в пакете другие) — не второй замер
+      if (done && done.kg === p.kg && (p.impedance == null || done.impedance === p.impedance) && Math.abs(when - done.t) < SAME_MS) {
+        seen.add(key); return p;
+      }
       save({at: when, kg: p.kg, impedance: p.impedance});         // упало (файл занят) — замер не помечен: повтор пакета запишет
       seen.add(key);
+      done = {kg: p.kg, impedance: p.impedance, t: when.getTime()};
       return p;
     },
   };
@@ -94,4 +101,11 @@ function record(dir, m, person = {}) {
   return {written: true, date};
 }
 
-module.exports = {parse, fatPct, createReceiver, record, localDate, TYPES, NOTE};
+/** Чей замер: весы привязаны к устройству device (null — ещё нет) → {write, bind}: писать ли замер с устройства dev и
+ *  привязать ли к нему (первый замер после включения). Весы той же модели у соседей — не пишем. */
+function ownDevice(device, dev) {
+  if (!device) return {write: true, bind: true};
+  return {write: device === dev, bind: false};
+}
+
+module.exports = {parse, fatPct, createReceiver, record, localDate, ownDevice, TYPES, NOTE};

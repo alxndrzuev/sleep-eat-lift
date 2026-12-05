@@ -22,7 +22,7 @@
   const MIN_FIT = 3;                                                  // столько снимков позы нужно для подгонки по точкам
   const VAR_FLOOR = 900;                                              // для весов σ точки не меньше 30 px — иначе 2–3 точки «перетягивают» подгонку
   const TRIM_FLOOR = 25;                                              // для отбраковки выбросов (волосы, таз) σ не меньше 5 px; выброс — дальше 4σ
-  const FOLDER = "photos";          // папка data/photos внутри папки проекта (личные данные — в data/)
+  const FOLDER = "photos";          // папка photos в папке данных профиля
   const VIS = 0.5;                      // порог видимости точки MediaPipe
   const EDGE = 0;                       // точка за краем кадра (доля снимка) — выдумана MediaPipe (ошибка 100–200 px), не в счёт
   // поиск фигуры (приложение и проверка): длинная сторона копии, порог уверенности (0.3 вместо 0.5 MediaPipe — без головы
@@ -121,25 +121,6 @@
     return errors;
   }
 
-  /** Путь папки проекта по адресу страницы (location.pathname …/portal/photos.html) или null. */
-  function projectPath(pathname) {
-    const m = /^(.*)\/portal\/[^/]*$/.exec(pathname || "");
-    if (!m) return null;
-    try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
-  }
-
-  /**
-   * Папка, выбранная в окне Chrome (имя и что в ней лежит) → куда писать фото: путь внутри неё (папки создаются).
-   * Папка проекта (в ней portal и data) → data/photos; data → photos; photos → она сама; иначе path null и предупреждение.
-   */
-  function resolveFolder(name, children) {
-    const has = n => (children || []).includes(n);
-    if (has("portal") && has("data")) return {path: ["data", "photos"], warn: null};
-    if (name === "data") return {path: [FOLDER], warn: null};
-    if (name === FOLDER) return {path: [], warn: null};
-    return {path: null, warn: `Выбрана папка «${name}». Выберите папку проекта sleep-eat-lift (в ней лежат portal и data) — ` +
-                              `фото сохранятся в data/photos, иначе страница их не увидит.`};
-  }
 
 
   /**
@@ -504,6 +485,6 @@
     };
   }
 
-  root.PhotosCore = {POSES, POSE_NAMES, PROTOCOL, FRAME, FIT, DETECT, FOLDER, parseName, exifDate, planSeries, findAlready, dupGroup, keepDup, validatePlan, resolveFolder, projectPath,
+  root.PhotosCore = {POSES, POSE_NAMES, PROTOCOL, FRAME, FIT, DETECT, FOLDER, parseName, exifDate, planSeries, findAlready, dupGroup, keepDup, validatePlan,
                      dropTracker, keypointsFromLandmarks, guessPose, silhouette, detectSize, unpadDetection, figureFromDetection, poseMedians, bodyAngle, alignTransform, alignAll, nearestWeight, exactWeight, parseKg, buildView};
 })(globalThis);

@@ -7,6 +7,7 @@ const LIMITS = {kcal: [1000, 6000, 'Калории — от 1000 до 6000'], pr
                 strength: [0, 14, 'Силовые — от 0 до 14 в неделю'], cardio: [0, 14, 'Кардио — от 0 до 14 в неделю']};
 // поле формы → колонка targets.csv (вес — в goal_weight.csv)
 const TARGET_COL = {kcal: 'kcal', protein: 'protein', fat: 'fat', carbs: 'carbs', sleep: 'sleep_h', strength: 'strength_wk', cardio: 'cardio_wk'};
+const GROUP_OF = {kcal: 'nutrition', protein: 'nutrition', fat: 'nutrition', carbs: 'nutrition', sleep: 'sleep', strength: 'training', cardio: 'training'};
 const EXTERNAL = ['www.fatsecret.com', 'platform.fatsecret.com', 'www.whoop.com'];
 
 /** Калории по БЖУ: 4 ккал/г белка и углеводов, 9 ккал/г жира (Этуотер); нет хотя бы одного — null. */
@@ -40,10 +41,14 @@ function saveTargets(dir, vals, today) {
   }
   const t = Object.keys(TARGET_COL).filter(k => k in nums);
   if (t.length) {
-    const prev = store.read(dir, 'targets.csv').filter(r => r.start <= from).sort((a, b) => (a.start < b.start ? -1 : 1)).pop() || {};
+    // в строку — только изменённые группы (питание, сон, тренировки): поменяли сон — БЖУ не копируются и не «назначаются»
+    // заново; пустые поля группы — значения, действующие на эту дату (по каждой колонке своё, как читает dataset.goalsOn)
+    const before = store.read(dir, 'targets.csv').filter(r => r.start <= from).sort((a, b) => (a.start < b.start ? -1 : 1));
+    const eff = col => { let v = null; for (const r of before) if (r[col] !== '' && r[col] != null) v = r[col]; return v; };
+    const groups = new Set(t.map(k => GROUP_OF[k]));
     const row = {note: 'из настроек'};
-    for (const [k, col] of Object.entries(TARGET_COL)) row[col] = k in nums ? nums[k] : (prev[col] || null);
-    const k = kcalOf(row.protein, row.fat, row.carbs);      // калории — из БЖУ, если все три известны
+    for (const [k, col] of Object.entries(TARGET_COL)) if (groups.has(GROUP_OF[k])) row[col] = k in nums ? nums[k] : eff(col);
+    const k = groups.has('nutrition') ? kcalOf(row.protein, row.fat, row.carbs) : null;   // калории — из БЖУ, если все три известны
     if (k !== null) {
       if (k < LIMITS.kcal[0] || k > LIMITS.kcal[1]) return {ok: false, error: `Калории по БЖУ — ${k}, а должно быть от 1000 до 6000`};
       row.kcal = k;

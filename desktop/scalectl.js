@@ -11,7 +11,7 @@ function create({bin, spawn = childProcess.spawn, onState, onPacket, log = null,
     let j;
     try { j = JSON.parse(s); } catch (e) { return; }
     if (j.t === 'state') onState(String(j.v));
-    else if (j.t === 'adv' && typeof j.d === 'string') onPacket({u: String(j.u), d: j.d, r: Number(j.r), at: new Date()});
+    else if (j.t === 'adv' && typeof j.d === 'string') onPacket({u: String(j.u), p: String(j.p || ''), d: j.d, r: Number(j.r), at: new Date()});
   }
 
   function start() {

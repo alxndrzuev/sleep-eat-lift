@@ -123,7 +123,7 @@ var Nav = (function () {
     };
     window.health.status().then(show);
     window.health.onStatus(show);
-    document.getElementById("updbtn").onclick = () => window.health.update();
+    document.getElementById("updbtn").onclick = () => { window.selEditing = false; window.health.update(); };   // сами попросили — перезагрузить
   }
 
   // ---------- профили (только в приложении): имя текущего ▾ справа в меню ----------
@@ -326,6 +326,12 @@ var Nav = (function () {
   }
 
   if (typeof document !== "undefined") {
+    // человек что-то набрал в поле (план, заметка, цель) — SEL после фонового обновления не перезагружает страницу
+    // (main.js смотрит window.selEditing), иначе набранное пропало бы; после сохранения страница перезагружается сама
+    document.addEventListener("input", e => {
+      const t = e.target;
+      if (e.isTrusted && t && t.matches && t.matches("textarea, input:not([type=file]):not([type=checkbox]):not([type=radio])")) window.selEditing = true;
+    }, true);
     applyTheme();
     render();
     if (inApp()) { profileBar(); updateLine(); if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", footer); else footer(); }

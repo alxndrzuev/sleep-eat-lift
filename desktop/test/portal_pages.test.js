@@ -216,7 +216,18 @@ test('«Запуск» в «Общих»: автозапуск, подсказк
 test('«Настройки»: подсказки целей — на выбранную дату; ошибка кода FatSecret не стирается обновлением статуса', () => {
   const s = source('settings.html');
   assert.ok(s.includes("$('#date').addEventListener('change', hints)"), 'смена даты пересчитывает подсказки и калории');
-  assert.ok(s.includes("lastOn(DATA.targets, 'start', ds)"), 'как сохранение: последняя строка не позже даты');
+  assert.ok(s.includes("DATA.targets.filter(r => r.start <= ds)"), 'как сохранение: по каждой колонке — последнее значение не позже даты');
   assert.ok(!s.includes('DATA.goals || {})[col]'), 'не цели на сегодня');
   assert.ok(s.includes('v.lastError || authErr[name]'), 'show() держит ошибку входа');
+});
+
+test('unsaved input survives a background update: nav.js marks typing, main.js reloads only an idle page; buttons «Обновить» reload', () => {
+  const nav = source('nav.js'), main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  assert.ok(nav.includes('document.addEventListener("input"') && nav.includes('window.selEditing = true'), 'ввод человека отмечается');
+  assert.ok(nav.includes('e.isTrusted'), 'только ввод человека, не программные значения');
+  assert.ok(main.includes("executeJavaScript('!!window.selEditing', true)"));
+  const upd = main.slice(main.indexOf('async function updateAll('), main.indexOf('function ipc('));
+  assert.ok(upd.includes('reloadIfIdle()') && !/\breload\(\)/.test(upd), 'фоновое обновление — только reloadIfIdle');
+  assert.ok(nav.includes('window.selEditing = false; window.health.update()'), '«Обновить» под заголовком — перезагрузить');
+  assert.ok(source('settings.html').includes('window.selEditing = false; H.update()'));
 });

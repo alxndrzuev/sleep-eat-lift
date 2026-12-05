@@ -263,3 +263,14 @@ test('missing numbers from FatSecret are empty, not NaN (one NaN would hide the 
   assert.deepStrictEqual(store.read(dir, 'nutrition_daily.csv')[0], {date: '2026-11-01', kcal: '2000', protein: '', fat: '60', carbs: '', fiber: ''});
   assert.doesNotThrow(() => store.load(dir, 'nutrition_daily.csv'));
 });
+
+test('a day emptied in the FatSecret diary loses its old total; other days and manual rows stay', async () => {
+  const dir = tmp(), today = new Date(2026, 10, 27);
+  store.upsert(dir, 'nutrition_daily.csv', {'2026-11-25': {kcal: 2100, protein: 120}, '2026-11-26': {kcal: 1500}, '2026-11-10': {kcal: 1900}});
+  store.upsert(dir, 'food_entries.csv', {'5': {date: '2026-11-25', meal: 'dinner', name: 'Удалённый', kcal: 2100},
+                                         '6': {date: '2026-11-10', meal: 'dinner', name: 'Давний', kcal: 1900}});
+  // 25-го продуктов больше нет и итога нет; 26-го продуктов не было никогда (строку вписали руками) — не трогаем
+  const r = await fs_.update({dir, app: APP, user: USER, months: ['2026-11', '2026-11'], fetch: fakeApi({}), today});
+  assert.deepStrictEqual(r.emptied, ['2026-11-25']);
+  assert.deepStrictEqual(store.read(dir, 'nutrition_daily.csv').map(x => x.date), ['2026-11-10', '2026-11-26']);
+});

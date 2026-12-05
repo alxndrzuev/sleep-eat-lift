@@ -60,8 +60,9 @@ test('receiver: one measurement from many packets, time by scale clock', () => {
   for (let i = 0; i < 20; i++) r.packet(hex(GONE), new Date(at('07:00:20').getTime() + i * 1000));
   assert.strictEqual(saved.length, 1);
   assert.deepStrictEqual({kg: saved[0].kg, impedance: saved[0].impedance}, {kg: 80, impedance: 500});
-  // сдвиг часов весов — по живому пакету 10:00:00 ↔ 07:00:00 → сошёл в 10:00:18 = 07:00:18
-  assert.strictEqual(saved[0].at.toISOString(), '2026-01-15T07:00:18.000Z');
+  // сдвиг часов весов — по живому пакету 10:00:00 ↔ 07:00:00; замер готов, когда измерено сопротивление (часы весов
+  // 10:00:03 = 07:00:03), а «сошли» в 10:00:18 — то же взвешивание, второго замера нет
+  assert.strictEqual(saved[0].at.toISOString(), '2026-01-15T07:00:03.000Z');
   assert.strictEqual(offsets.length, 1);
 });
 
@@ -97,6 +98,22 @@ test('receiver: save failed (file busy) — the next copy of the packet saves it
   r.packet(hex(GONE), at('07:00:21'));
   r.packet(hex(GONE), at('07:00:22'));
   assert.strictEqual(saved.length, 1);
+});
+
+test('receiver: Mac fell asleep before «stepped off» — the ready measurement with impedance is still saved', () => {
+  const saved = [];
+  const r = scale.createReceiver({save: m => saved.push(m), offset: null});
+  for (const [t, p] of LIVE) r.packet(hex(p), at(t));
+  assert.deepStrictEqual(saved.map(m => [m.kg, m.impedance]), [[80, 500]]);
+});
+
+test('receiver: impedance not measured (socks) — saved on «stepped off», once', () => {
+  const saved = [];
+  const r = scale.createReceiver({save: m => saved.push(m), offset: null});
+  r.packet(hex('02 24 e4 07 01 01 0a 00 03 fe ff 80 3e'), at('07:00:03'));          // устоялся, сопротивления нет
+  assert.strictEqual(saved.length, 0);
+  for (let i = 0; i < 5; i++) r.packet(hex('02 a4 e4 07 01 01 0a 00 12 fe ff 80 3e'), at('07:00:2' + i));
+  assert.deepStrictEqual(saved.map(m => [m.kg, m.impedance]), [[80, null]]);
 });
 
 test('receiver: stepped off before the weight settled — nothing', () => {
@@ -156,4 +173,10 @@ test('record: own note for the day (no weight) — manual; reference — same-da
   const d3 = tmp();
   store.upsert(d3, 'body.csv', {'2026-12-01': {weight_kg: '80,4'}});
   assert.strictEqual(scale.record(d3, M('2026-12-06T09:00:00', 66), ME).why, 'far');
+});
+
+test('ownDevice: the first scale after enabling is ours; a neighbour\'s scale of the same model is not', () => {
+  assert.deepStrictEqual(scale.ownDevice(null, 'A'), {write: true, bind: true});
+  assert.deepStrictEqual(scale.ownDevice('A', 'A'), {write: true, bind: false});
+  assert.deepStrictEqual(scale.ownDevice('A', 'B'), {write: false, bind: false});
 });

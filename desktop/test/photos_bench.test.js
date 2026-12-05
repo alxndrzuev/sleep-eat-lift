@@ -84,6 +84,16 @@ test('cache key differs by params and variant', () => {
   assert.notStrictEqual(k({}), k({params: {model: 'heavy', side: 1024}}));
 });
 
+test('cache record is fresh only for the same photo (sha) and params: replaced original or another profile\'s same name — recompute', () => {
+  const params = {model: 'full', side: 1024};
+  const rec = {variant: 'full_mirror', key: B.cacheKey({sha: 's1', variant: 'full_mirror', params})};
+  assert.ok(B.cacheFresh(rec, {sha: 's1'}, params));
+  assert.ok(!B.cacheFresh(rec, {sha: 's2'}, params), 'тот же id, другой снимок');
+  assert.ok(!B.cacheFresh(rec, {sha: 's1'}, {model: 'full', side: 1536}));
+  assert.ok(!B.cacheFresh(rec, undefined, params), 'снимка больше нет в заданиях');
+  assert.ok(!B.cacheFresh(null, {sha: 's1'}, params));
+});
+
 test('own jobs from index', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-'));
   fs.writeFileSync(path.join(dir, 'photos.js'), '// Собрано страницей\nwindow.PHOTOS_INDEX = ' + J({version: 1, photos: {

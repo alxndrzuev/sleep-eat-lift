@@ -86,6 +86,8 @@ function rleDecode(rle, n) {
 
 /** Ключ кэша: файл (sha) + вариант + параметры поиска (модель, размер, пороги). */
 const cacheKey = ({sha, variant, params}) => crypto.createHash('sha1').update(`${sha}|${variant}|${JSON.stringify(params)}`).digest('hex');
+/** Запись кэша — про этот снимок (тот же sha: не заменённый оригинал, не одноимённый снимок другого профиля) и эти параметры. */
+const cacheFresh = (rec, job, params) => !!rec && !!job && rec.key === cacheKey({sha: job.sha, variant: rec.variant, params});
 
 /** Индекс фото профиля (photos.js = «window.PHOTOS_INDEX = {...};»). */
 function readIndex(file) {
@@ -641,7 +643,7 @@ function reportRefine(st, zones0, zones1) {
   return L.join('\n');
 }
 
-module.exports = {VARIANTS, cropBox, truthMirror, rleEncode, rleDecode, cacheKey, readIndex, ownJobs, extraJobs,
+module.exports = {VARIANTS, cropBox, truthMirror, rleEncode, rleDecode, cacheKey, cacheFresh, readIndex, ownJobs, extraJobs,
   cocoTruth, cocoSelect, cocoAsLm, cocoCrops, gtInCrop, lrSwapped,
   figure, mergeRetry, evaluate, baselineOf, baseCompare, consistency, report, refinedOf, withRefined, refineStats, reportRefine, REFINED_TOL,
   ZONE_SIDES, ZONE_VARIANTS, JITTER, jitterBox, zoneVariants, lineOf, zonesText, zonesKey, scalesOf, evaluateZones, reportZones};
