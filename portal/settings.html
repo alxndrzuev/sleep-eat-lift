@@ -94,7 +94,7 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
   <div class="card" id="scale" hidden>
     <h2>Весы</h2>
     <div class="desc">SEL на этом Mac сам слушает весы по Bluetooth и записывает вес и процент жира — приложение производителя
-      не нужно. Слышно, пока SEL открыт и Mac не спит; закрытый Mac взвешивание пропустит, но весы ещё около 20 минут
+      не нужно. Слышно, пока SEL работает (в том числе в фоне) и Mac не спит; закрытый Mac взвешивание пропустит, но весы ещё около 20 минут
       повторяют последний замер — откройте Mac за это время. Записывается первое взвешивание за день.</div>
     <div class="svc"><label class="sw"><input type="checkbox" id="scOn"> Записывать взвешивания в этот профиль</label><span class="state" id="scState"></span></div>
     <div class="svc" id="scElse" hidden><span class="muted" id="scElseText"></span><button class="btn plain" id="scHere">Перенести сюда</button></div>
@@ -126,6 +126,15 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
       <label>Пол<select id="pSex"><option value="">—</option><option value="m">мужской</option><option value="f">женский</option></select></label>
     </div>
     <div class="svc"><button class="btn" id="personSave">Сохранить</button><span id="personSaved"></span></div>
+  </div>
+
+  <div class="card" id="login" hidden>
+    <h2>Запуск</h2>
+    <div class="desc">Если закрыть окно, SEL продолжит работать в фоне — значок <span id="loginWhere">в строке меню</span>.
+      Так весы и другие фоновые задачи работают всегда. Выйти совсем — «Выйти из SEL» в меню значка или
+      <span id="loginQuit">⌘Q</span>.</div>
+    <div class="svc"><label class="sw"><input type="checkbox" id="loginOn"> Запускать SEL при входе в систему</label></div>
+    <div class="muted" id="loginApprove" hidden>macOS ждёт разрешения: Системные настройки → Основные → Объекты входа → включите SEL.</div>
   </div>
 
   <div class="card">
@@ -431,6 +440,19 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
     dose: $('#sDose').value, timing: $('#sTiming').value, purpose: $('#sPurpose').value, note: $('#sNote').value}));
 
   // о себе: рост, год рождения, пол — в профиле (для жира с весов)
+  // запуск: закрытое окно — в трей; автозапуск при входе в систему (только в собранном приложении на Mac и Windows)
+  if (H.login) {
+    function showLogin(x) {
+      $('#login').hidden = !x.available;
+      $('#loginOn').checked = x.on;
+      $('#loginApprove').hidden = !x.needsApproval;
+      $('#loginWhere').textContent = x.mac ? 'в строке меню' : 'у часов на панели задач';
+      $('#loginQuit').textContent = x.mac ? '⌘Q' : '«Файл → Выход»';
+    }
+    H.login().then(showLogin); H.onLogin(showLogin);
+    $('#loginOn').onchange = async () => showLogin(await H.loginSave($('#loginOn').checked));
+  }
+
   if (H.person) {
     H.person().then(p => { $('#pHeight').value = p.height ?? ''; $('#pYear').value = p.birthYear ?? ''; $('#pSex').value = p.sex || ''; });
     $('#personSave').onclick = async () => {
