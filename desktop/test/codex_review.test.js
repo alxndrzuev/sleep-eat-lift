@@ -10,13 +10,27 @@ test('range: default — not yet pushed; A..B; one commit', () => {
   assert.deepStrictEqual(cr.parseRange('abc'), {from: 'abc~1', to: 'abc'});
 });
 
-test('prompt names the range, asks for Russian and read-only', () => {
-  const p = cr.prompt({from: 'origin/main', to: 'HEAD'});
+test('prompt names the range and every commit by hash, asks for Russian and read-only', () => {
+  const p = cr.prompt({from: 'origin/main', to: 'HEAD', shas: ['1111111', '2222222']});
   assert.match(p, /origin\/main\.\.HEAD/);
+  assert.match(p, /их 2[^\n]*\n1111111\n2222222\n/, 'хеши — из исходного репозитория: from в клоне может не быть');
+  assert.match(p, /git show <хеш>/, 'патч каждого коммита, не только итоговый diff');
+  assert.match(p, /--remerge-diff/, 'у слияний — правки самого слияния');
+  assert.match(p, /РЕВЬЮ НЕ ВЫПОЛНЕНО/);
   assert.match(p, /по-русски/);
   assert.match(p, /Только чтение/);
   assert.match(p, /CLAUDE\.md/);
-  assert.match(p, /git log -p origin\/main\.\.HEAD/, 'патч каждого коммита, не только итоговый diff');
+});
+
+test('missing: commits absent from the clone are reported', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), {execFileSync} = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-missing-'));
+  const g = (...a) => execFileSync('git', a, {cwd: dir, encoding: 'utf8', env: cr.cleanGitEnv()}).trim();
+  g('init', '-q');
+  g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'a');
+  const head = g('rev-parse', 'HEAD'), gone = 'f'.repeat(40);
+  assert.deepStrictEqual(cr.missing(dir, [head, gone]), [gone]);
+  fs.rmSync(dir, {recursive: true, force: true});
 });
 
 test('codex runs without user config, read-only, home closed, nothing saved, no sandbox bypass', () => {

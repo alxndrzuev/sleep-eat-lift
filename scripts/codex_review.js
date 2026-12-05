@@ -29,10 +29,14 @@ function parseRange(arg) {
   return m ? {from: m[1], to: m[2]} : {from: `${arg}~1`, to: arg};
 }
 
-/** Указания ревьюеру. */
-function prompt({from, to}) {
+/** Указания ревьюеру. shas — коммиты from..to от старого к новому, посчитанные в исходном репозитории: в клоне может не
+ *  быть from (после переписанной истории старый origin/main есть только в refs/remotes, а их клон не берёт). */
+function prompt({from, to, shas}) {
   return [
-    `Ты — ревьюер кода. Проверь изменения в коммитах ${from}..${to} этого репозитория (git log -p ${from}..${to} — патч каждого коммита: в GitHub уйдут все, не только итог).`,
+    `Ты — ревьюер кода. Проверь изменения в коммитах ${from}..${to} этого репозитория — их ${shas.length}, от старого к новому:`,
+    ...shas,
+    'Смотри патч каждого коммита: git show <хеш>, у слияний — git show --remerge-diff <хеш> (в GitHub уйдут все, не только итог).',
+    'Если какой-то коммит открыть не удалось — начни ответ со строки «РЕВЬЮ НЕ ВЫПОЛНЕНО» и объясни почему.',
     'Правила проекта — CLAUDE.md и README.md в корне; смотри окружающий код, а не только diff.',
     '',
     'Ищи то, что реально сломается:',
@@ -76,6 +80,9 @@ const codexEnv = (tmp, env = process.env) =>
 
 /** Окружение без переменных, которые уводят git в другой репозиторий (GIT_DIR, GIT_WORK_TREE…). */
 const cleanGitEnv = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('GIT_')));
+/** Каких коммитов из shas нет в репозитории repo. */
+const missing = (repo, shas) => shas.filter(h => spawnSync('git', ['cat-file', '-e', `${h}^{commit}`], {cwd: repo, env: cleanGitEnv()}).status !== 0);
+
 const git = (...a) => execFileSync('git', a, {cwd: ROOT, encoding: 'utf8'}).trim();
 
 function main() {
@@ -92,6 +99,7 @@ function main() {
   catch { console.error(`Нет такого коммита: ${range.from}..${range.to}`); return 1; }
   const log = git('log', '--oneline', `${from}..${to}`);
   if (!log) { console.log(`Нечего проверять: в ${range.from}..${range.to} нет коммитов.`); return 0; }
+  const shas = git('rev-list', '--reverse', `${from}..${to}`).split('\n');
   if (git('status', '--porcelain')) console.log('Внимание: незакоммиченные правки в ревью не попадут.\n');
   console.log(`Ревью Codex: ${range.from}..${range.to}\n${log}\n`);
 
@@ -101,12 +109,14 @@ function main() {
     // file:// — копируются только объекты из коммитов, без брошенного в индексе
     execFileSync('git', ['clone', '-q', '--no-local', '--no-checkout', `file://${ROOT}`, repo], {env: cleanGitEnv()});
     execFileSync('git', ['checkout', '-q', '--detach', to], {cwd: repo, env: cleanGitEnv()});
+    const lost = missing(repo, shas);
+    if (lost.length) { console.error(`В клоне нет коммитов: ${lost.join(' ')} — ревью не выполнено`); return 1; }
     // в указаниях — хеши: в клоне свои HEAD и origin, имена из этого репозитория там значат другое
-    const r = spawnSync('codex', codexArgs(out), {cwd: repo, env: codexEnv(tmp), input: prompt({from, to}),
+    const r = spawnSync('codex', codexArgs(out), {cwd: repo, env: codexEnv(tmp), input: prompt({from, to, shas}),
                                                    encoding: 'utf8', maxBuffer: 1 << 28});
     const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '';
-    if (r.status !== 0 || !text) {
-      console.error(`Codex не справился (код ${r.status}). Вывод:\n${(r.stderr || r.stdout || '').trim().split('\n').slice(-30).join('\n')}`);
+    if (r.status !== 0 || !text || /^РЕВЬЮ НЕ ВЫПОЛНЕНО/m.test(text)) {
+      console.error(`Codex не справился (код ${r.status}). Вывод:\n${(text || r.stderr || r.stdout || '').trim().split('\n').slice(-30).join('\n')}`);
       return 1;
     }
     console.log(text.replaceAll(fs.realpathSync(repo) + path.sep, '').replaceAll(repo + path.sep, ''));   // пути — от корня проекта
@@ -116,5 +126,5 @@ function main() {
   }
 }
 
-module.exports = {parseRange, prompt, codexArgs, codexEnv, closed, cleanGitEnv};
+module.exports = {parseRange, prompt, codexArgs, codexEnv, closed, cleanGitEnv, missing};
 if (require.main === module) process.exitCode = main();
