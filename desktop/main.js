@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const store = require('./store');
-const {resolve, inside, isDataJs, CSP} = require('./protocol');
+const {resolve, inside, isDataJs, isPhotosIndex, CSP} = require('./protocol');
 const oauthwin = require('./oauthwin');
 const fatsecret = require('./fatsecret');
 const whoop = require('./whoop');
@@ -558,10 +558,19 @@ function serve(req) {
     return new Response(js, {headers: {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store',
                                        'Content-Security-Policy': CSP}});
   }
+  if (isPhotosIndex(req.url)) {                        // индекс фото — данными, а не скриптом из папки данных
+    if (!DATA) return new Response('Not found', {status: 404});
+    let r;
+    try { r = photosfs.indexScript(path.join(DATA, 'photos')); } catch (e) { r = {js: 'window.PHOTOS_INDEX = undefined;\n', error: e.message}; }
+    if (r.error) log.warn('индекс фото не читается', {profile: PROFILE, error: r.error});
+    return new Response(r.js, {headers: {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store',
+                                         'Content-Security-Policy': CSP}});
+  }
   const p = resolve(req.url, PORTAL, DATA || ROOT);       // без профиля фото не отдаём: ниже разрешён только PORTAL
   if (!p || !fs.existsSync(p)) return new Response('Not found', {status: 404});
   const real = fs.realpathSync(p);                       // симлинк наружу разрешённой папки — не отдаём
-  const bases = (DATA ? [PORTAL, path.join(DATA, 'photos')] : [PORTAL]).map(b => fs.existsSync(b) ? fs.realpathSync(b) : b);
+  // папка фото — внутри настоящей папки профиля: если photos сама ссылка наружу, её цель разрешённой не считается
+  const bases = [fs.realpathSync(PORTAL), ...(DATA && fs.existsSync(DATA) ? [path.join(fs.realpathSync(DATA), 'photos')] : [])];
   if (!bases.some(b => inside(b, real))) return new Response('Not found', {status: 404});
   return net.fetch(pathToFileURL(real).toString()).then(r => new Response(r.body, {
     status: r.status, headers: {'Content-Type': r.headers.get('Content-Type') || '', 'Cache-Control': 'no-store',
