@@ -46,9 +46,10 @@ function scaleTask(info, now) {
   return {label};
 }
 
-/** Открываем окно: обновить данные, если окно было спрятано (не перезагружать открытую страницу) и данные старше часа. */
+/** Открываем окно: обновить данные, если окно было спрятано (не перезагружать открытую страницу) и данные старше часа.
+ *  last — функция: время последнего обновления читается с диска, только когда остальное уже позволяет обновить. */
 function updateOnShow({wasHidden, data, firstRun, busy, removing, last, now}) {
-  return !!(wasHidden && data && !firstRun && !busy && !removing && needsUpdate(last, now));
+  return !!(wasHidden && data && !firstRun && !busy && !removing && needsUpdate(last(), now));
 }
 
 /** Аргументы app.relaunch: те же, что у этого запуска, но без --hidden (иначе после перезапуска окна не будет). */

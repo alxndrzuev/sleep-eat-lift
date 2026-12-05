@@ -93,12 +93,16 @@ test('relaunchArgs: перезапуск («Сменить папку…») — 
 
 test('updateOnShow: обновлять при открытии — только если окно было спрятано и данные старше часа', () => {
   const now = at(5, 12, 0), old = at(5, 10, 0).toISOString(), fresh = at(5, 11, 30).toISOString();
-  const base = {wasHidden: true, data: true, firstRun: null, busy: false, removing: false, last: old, now};
+  const base = {wasHidden: true, data: true, firstRun: null, busy: false, removing: false, last: () => old, now};
   assert.strictEqual(tray.updateOnShow(base), true);
   assert.strictEqual(tray.updateOnShow({...base, wasHidden: false}), false, 'окно уже видно (клик в Dock) — не перезагружать страницу');
-  assert.strictEqual(tray.updateOnShow({...base, last: fresh}), false);
+  assert.strictEqual(tray.updateOnShow({...base, last: () => fresh}), false);
   assert.strictEqual(tray.updateOnShow({...base, data: false}), false);
   assert.strictEqual(tray.updateOnShow({...base, firstRun: 'new'}), false);
   assert.strictEqual(tray.updateOnShow({...base, busy: true}), false);
   assert.strictEqual(tray.updateOnShow({...base, removing: true}), false);
+  // статус (файлы профиля и ключей) не читаем, пока обновлять всё равно нельзя — например, идёт обновление
+  const boom = () => { throw new Error('status() не должен читаться'); };
+  for (const x of [{wasHidden: false}, {data: false}, {firstRun: 'new'}, {busy: true}, {removing: true}])
+    assert.strictEqual(tray.updateOnShow({...base, ...x, last: boom}), false, JSON.stringify(x));
 });
