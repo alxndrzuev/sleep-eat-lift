@@ -313,7 +313,7 @@ function showWin() {
   if (win.isMinimized()) win.restore();
   win.show(); win.focus();
   if (trayLib.updateOnShow({wasHidden, data: !!DATA, firstRun, busy: updater.busy, removing,
-                            last: trayLib.lastUpdate(status()), now: new Date()})) updateAll();
+                            last: () => trayLib.lastUpdate(status()), now: new Date()})) updateAll();
 }
 
 function loginInfo() {
