@@ -20,7 +20,8 @@ const FILES = {whoop: [['whoop_daily.csv', null]], fatsecret: [['nutrition_daily
 function since(dir, name) {
   const s = store.readSync(dir)[name];
   if (s) return s.slice(0, 10);
-  const dates = (FILES[name] || []).flatMap(([f, col]) => store.read(dir, f).filter(r => !col || r[col] !== '').map(r => r.date));
+  // вес с весов (пометка «Весы») — не загрузка FatSecret: иначе оборванная первая загрузка считалась бы законченной
+  const dates = (FILES[name] || []).flatMap(([f, col]) => store.read(dir, f).filter(r => (!col || r[col] !== '') && r.note !== 'Весы').map(r => r.date));
   return dates.length ? dates.sort().pop() : null;
 }
 
@@ -62,7 +63,8 @@ function create(services, now = () => new Date(), log = quiet) {
         if (ok) log.info(`обновление ${name}: готово`, Object.assign({first: firstLoad}, got, {ms}));
         else log.warn(`обновление ${name}: ошибка`, Object.assign({first: firstLoad, error}, got, {ms}));
         const at = now().toISOString();
-        if (r.ok) store.saveSync(dir, name, at);
+        // отметка в sync.json не записалась (файл занят) — это ошибка этого сервиса, следующие всё равно обновятся
+        if (r.ok) try { store.saveSync(dir, name, at); } catch (e) { r = out[name] = {ok: false, error: 'sync.json: ' + e.message}; }
         u.status[name] = r.ok ? {lastUpdate: at, lastError: null}
                               : {lastUpdate: u.status[name].lastUpdate, lastError: r.error};
       }

@@ -255,3 +255,11 @@ test('failed entries request: nothing written', async () => {
   assert.strictEqual(r.ok, false);
   assert.deepStrictEqual(files.map(f => fs.readFileSync(path.join(dir, f), 'utf8')), before);
 });
+
+test('missing numbers from FatSecret are empty, not NaN (one NaN would hide the whole nutrition table)', async () => {
+  const dir = tmp();
+  const fetch = fakeApi({food: {'2026-11': [['2026-11-01', 2000, undefined, 60, 'x']]}});
+  await fs_.update({dir, app: APP, user: USER, months: ['2026-11', '2026-11'], fetch});
+  assert.deepStrictEqual(store.read(dir, 'nutrition_daily.csv')[0], {date: '2026-11-01', kcal: '2000', protein: '', fat: '60', carbs: '', fiber: ''});
+  assert.doesNotThrow(() => store.load(dir, 'nutrition_daily.csv'));
+});

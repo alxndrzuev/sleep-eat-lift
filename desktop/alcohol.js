@@ -110,7 +110,7 @@ function add(dir, evening, lvl, note, today) {
   if (!LEVELS.includes(lvl)) return {ok: false, error: 'Выберите: мало, умеренно или много'};
   upsertEvening(dir, evening, lvl, (note || '').trim(), 'добавлено вручную');
   const rows = store.read(dir, 'alcohol_check.csv'), m = rows.find(r => r.date === addDays(evening, 1));
-  if (m && (m.status === '' || m.status === '?')) { m.status = 'да'; store.write(dir, 'alcohol_check.csv', rows); }
+  if (m && m.status !== 'да') { m.status = 'да'; store.write(dir, 'alcohol_check.csv', rows); }   // и прежнее «нет»: вечер добавлен руками
   return {ok: true};
 }
 

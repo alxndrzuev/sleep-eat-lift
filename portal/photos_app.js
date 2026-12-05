@@ -322,18 +322,25 @@
       let d = dir;
       for (const p of parts.slice(0, -1)) d = await d.getDirectoryHandle(p);
       await d.removeEntry(parts[parts.length - 1]);
-    } catch (e) { /* нет файла — и не надо */ }
+    } catch (e) {                                                    // нет файла — и не надо; другое (занят, нет прав) — ошибка:
+      if (!isNotFound(e)) throw e;                                   // иначе снимок «удалён», а файл остался на диске
+    }
   }
 
+  const isNotFound = e => e && (e.name === "NotFoundError" || /NotFoundError/.test(e.message || ""));
   const INDEX_HEAD = "// Собрано страницей portal/photos.html — не править руками\nwindow.PHOTOS_INDEX = ";
-  /** Индекс из папки (photos.js); нет — пустой. */
+  /** Индекс из папки (photos.js); нет файла — пустой. Есть, но не читается — ошибка: пустой индекс, записанный поверх,
+   *  убрал бы со страницы все прежние серии. */
   async function readIndex(dir) {
-    try {
-      const text = await (await (await fileIn(dir, "photos.js", false)).getFile()).text();
-      const m = /PHOTOS_INDEX\s*=\s*([\s\S]*?);\s*$/.exec(text);
-      if (m) return JSON.parse(m[1]);
-    } catch (e) { /* нет индекса */ }
-    return {version: 1, photos: {}};
+    let text;
+    try { text = await (await (await fileIn(dir, "photos.js", false)).getFile()).text(); }
+    catch (e) { if (isNotFound(e)) return {version: 1, photos: {}}; throw e; }
+    const m = /PHOTOS_INDEX\s*=\s*([\s\S]*?);\s*$/.exec(text);
+    let j = null;
+    try { j = m && JSON.parse(m[1]); } catch (e) { /* ниже — ошибка */ }
+    if (!j || typeof j !== "object" || !j.photos || typeof j.photos !== "object")
+      throw new Error("Индекс фото (photos/photos.js) не читается — SEL его не трогает; восстановите файл из копии или пересоберите фото");
+    return j;
   }
   async function writeIndex(dir, index) {
     index.folder_id = index.folder_id || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
@@ -468,7 +475,8 @@
 
   /** Пересобрать всё из originals/: точки, view, aligned, thumbs, зоны, индекс (folder_id и рост сохраняются). */
   async function rebuildAll(dir, onProgress) {
-    const old = await readIndex(dir), index = {version: 1, folder_id: old.folder_id, photos: {}}, entries = [], skipped = [];
+    // пересборка — и есть починка испорченного индекса: его не читается — начинаем с пустого
+    const old = await readIndex(dir).catch(() => ({version: 1, photos: {}})), index = {version: 1, folder_id: old.folder_id, photos: {}}, entries = [], skipped = [];
     if (old.height_cm != null) index.height_cm = old.height_cm;
     let orig;
     try { orig = await dir.getDirectoryHandle("originals"); } catch (e) { throw new Error("В папке нет originals/ — пересобирать нечего"); }
@@ -482,6 +490,8 @@
     }
     entries.sort((a, b) => a.name < b.name ? -1 : 1);
     const res = await processBatch(dir, entries, index, onProgress);
+    // снимок не пересобрался (HEIC не открылся) — остаётся прежняя запись: серия не пропадёт со страницы
+    for (const f of res.failed) if (!f.zones && !index.photos[f.name] && old.photos && old.photos[f.name]) index.photos[f.name] = old.photos[f.name];
     return Object.assign(res, {index: await writeIndex(dir, index), saved: savedOf(entries, res), skipped});
   }
 

@@ -39,3 +39,35 @@ for (const [what, name, type] of [['другой формат (HEIC вместо
     assert.strictEqual(fs.readFileSync(path.join(root, 'originals', '2026-11-01_front.jpg'), 'utf8'), 'OLD');
     assert.deepStrictEqual(JSON.parse(JSON.stringify((await app.readIndex(dir)).photos['2026-11-01_front'])), OLD);
   });
+
+test('broken photo index is an error, not an empty index (writing over it would drop every series); missing — empty', async () => {
+  const {root, dir, app} = page();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await app.readIndex(dir))), {version: 1, photos: {}});
+  fs.writeFileSync(path.join(root, 'photos.js'), 'window.PHOTOS_INDEX = {"version": 1, "photos": {"2026-11-01_fr');
+  await assert.rejects(app.readIndex(dir), /не читается/);
+  await assert.rejects(app.setHeight(dir, '180'));
+  assert.ok(fs.readFileSync(path.join(root, 'photos.js'), 'utf8').endsWith('"2026-11-01_fr'));
+});
+
+test('rebuild: a photo that fails to process keeps its old entry; a broken index is rebuilt from originals', async () => {
+  const {root, dir, app} = page();
+  fs.mkdirSync(path.join(root, 'originals'));
+  fs.writeFileSync(path.join(root, 'originals', '2026-11-01_front.jpg'), 'OLD');
+  await app.writeIndex(dir, {version: 1, photos: {'2026-11-01_front': OLD}});
+  const res = await app.rebuildAll(dir);
+  assert.strictEqual(res.failed.length, 1);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify((await app.readIndex(dir)).photos['2026-11-01_front'])), OLD);
+  fs.writeFileSync(path.join(root, 'photos.js'), 'испорчен');
+  await app.rebuildAll(dir);
+  assert.deepStrictEqual(Object.keys((await app.readIndex(dir)).photos), []);
+});
+
+test('remove: a file that cannot be deleted is an error, the entry stays', async () => {
+  const {root, dir, app} = page();
+  fs.mkdirSync(path.join(root, 'originals'));
+  fs.writeFileSync(path.join(root, 'originals', '2026-11-01_front.jpg'), 'OLD');
+  await app.writeIndex(dir, {version: 1, photos: {'2026-11-01_front': Object.assign({}, OLD, {original: 'originals'})}});   // испорчена
+  await assert.rejects(app.removePhoto(dir, '2026-11-01_front'));
+  assert.ok(fs.existsSync(path.join(root, 'originals', '2026-11-01_front.jpg')));
+  assert.ok((await app.readIndex(dir)).photos['2026-11-01_front']);
+});

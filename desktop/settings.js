@@ -154,9 +154,14 @@ function parseKg(v) {
 }
 
 /** Вес на дату → body.csv: только weight_kg (заметку не трогаем); кто записал последним — тот и прав (FatSecret тоже). */
+/** Вес за день вручную. Был вес с весов или из FatSecret — теперь он ручной: пометка источника снимается (иначе весы
+ *  или FatSecret затрут его), жир и сопротивление от прежнего веса — тоже. Свою заметку человека не трогаем. */
 function saveWeight(dir, date, kg, today) {
   if (!validDate(String(date), today)) throw new Error(DATE_ERR);
-  store.upsert(dir, 'body.csv', {[date]: {weight_kg: parseKg(kg)}});
+  const x = parseKg(kg), cur = store.read(dir, 'body.csv').find(r => r.date === date);
+  const row = {weight_kg: x};
+  if (cur && Number(cur.weight_kg) !== x && ['Весы', 'FatSecret'].includes(cur.note)) Object.assign(row, {note: '', fat_pct: '', impedance: ''});
+  store.upsert(dir, 'body.csv', {[date]: row});
 }
 
 function externalAllowed(url) {

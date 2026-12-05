@@ -87,3 +87,10 @@ test('set level: changes level of the marked evening, keeps note; old «да» w
   assert.deepStrictEqual(alcohol.setLevel(dir, '../x', 'мало'), {ok: false, error: 'Неверная дата'});
   assert.strictEqual(store.read(dir, 'alcohol_check.csv').length, 2);                    // разметку утр не трогает
 });
+
+test('add by hand after «Не было» — the morning becomes «да»', () => {
+  const dir = tmp();
+  store.write(dir, 'alcohol_check.csv', [{date: '2026-11-16', status: 'нет'}]);
+  assert.deepStrictEqual(alcohol.add(dir, '2026-11-15', 'мало', '', '2026-11-20'), {ok: true});
+  assert.strictEqual(store.read(dir, 'alcohol_check.csv')[0].status, 'да');
+});

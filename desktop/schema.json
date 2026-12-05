@@ -164,8 +164,6 @@
    "bodyfat_pct"
   ]
  },
- "no_upsert": [
-  "supplements.csv"
- ],
+ "no_upsert": ["supplements.csv", "events.csv"],
  "full_day_kcal": 1200
 }

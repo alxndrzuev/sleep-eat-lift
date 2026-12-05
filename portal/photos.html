@@ -324,7 +324,7 @@ function zoneMissing(d, id) {
 function zoneFig(d, id, cls, overlay) {
   const u = D.zone[zkey(d, id)], z = zsize(id);
   if (!u) return `<figure><div class="znone" style="aspect-ratio:${z.w}/${z.h}">${esc(zoneMissing(d, id))}</div>${cap(d, cls, false)}</figure>`;
-  return `<figure><div class="zfig"><a href="${esc(u)}" target="_blank"><img src="${esc(u)}" alt="" style="aspect-ratio:${z.w}/${z.h}"></a>${overlay ? contourSvg(id) : ""}</div>${cap(d, cls, false)}</figure>`;
+  return `<figure><div class="zfig">${full(u, `<img src="${esc(u)}" alt="" style="aspect-ratio:${z.w}/${z.h}">`)}${overlay ? contourSvg(id) : ""}</div>${cap(d, cls, false)}</figure>`;
 }
 /** Ползунок: слева A, справа B; extra — поверх обоих (контур). */
 function slider(imgB, imgA, extra, cls) {
@@ -435,9 +435,11 @@ async function saveHeight() {
     if (!near) err(NOT_NEAR);
   } catch (e) { busy = false; err(e.message || String(e)); }
 }
+/** Снимок со ссылкой на полный размер — в браузере; в SEL новых окон нет (ссылка вела в никуда) — просто снимок. */
+const full = (u, img) => (inApp ? img : `<a href="${esc(u)}" target="_blank">${img}</a>`);
 function fig(d, cls) {
   const u = img(d, pose);
-  return u ? `<figure><a href="${u}" target="_blank"><img src="${u}" onerror="this.onerror=null;this.src=th('${d}','${pose}')"></a>${cap(d, cls, true)}</figure>`
+  return u ? `<figure>${full(u, `<img src="${esc(u)}" onerror="this.onerror=null;this.src=th('${d}','${pose}')">`)}${cap(d, cls, true)}</figure>`
            : `<figure><div class="nophoto">Снимка «${P.POSE_NAMES[pose]}» за эту дату нет</div>${cap(d, cls, false)}</figure>`;
 }
 
@@ -548,7 +550,7 @@ async function openUpload(files) {
     const already = P.findAlready(job.items, (window.PHOTOS_INDEX || {}).photos);   // те же снимки, что уже загружены
     job.items.forEach(it => { if (already[it.id]) it.already = already[it.id]; });
     job.series = P.planSeries(job.items, existing());
-    for (const s of job.series) s.weight = weightFor(s.date);
+    for (const s of job.series) { s.weight = weightFor(s.date); s.weightAuto = true; }   // подставлено — не введено руками
     for (const s of job.series) for (const r of s.rows) if (job.items[r.id].error) r.pose = "skip";
   } catch (e) {
     busy = false;
@@ -572,6 +574,7 @@ function alreadyNote(s) {
 // ---------- просмотр оригинала (клик по снимку в окне загрузки): качество, выбор среди дублей ----------
 const viewer = $("viewer");
 let vw = null;                                   // {si, group: [строки серии], pos, zoom}
+let vwSeq = 0;                                   // номер открытия: запоздавший HEIC прежнего снимка не показывается под новым
 const isHeicFile = it => /\.(heic|heif)$/i.test(it.name) || /hei[cf]/i.test(it.file.type || "");
 
 /** Оригинал в полном разрешении: JPEG/PNG — как есть, HEIC — через декодер (Chrome его не показывает). */
@@ -604,10 +607,11 @@ async function showViewer() {
   $("vClose").onclick = closeViewer;
   if (n > 1) { $("vPrev").onclick = () => step(-1); $("vNext").onclick = () => step(1); }
   if ($("vKeep")) $("vKeep").onclick = () => { P.keepDup(s.rows, ri); renderPlan(); showViewer(); };
-  const want = vw;
+  const want = ++vwSeq;
   let url;
-  try { url = await fullUrl(it); } catch (e) { $("vimg").innerHTML = `<div class="bad">Не открывается: ${failText(e)}</div>`; return; }
-  if (vw !== want || !$("vimg")) return;                     // пока раскладывали HEIC, перешли к другому снимку
+  try { url = await fullUrl(it); }
+  catch (e) { if (want === vwSeq && vw && $("vimg")) $("vimg").innerHTML = `<div class="bad">Не открывается: ${failText(e)}</div>`; return; }
+  if (want !== vwSeq || !vw || !$("vimg")) return;          // пока раскладывали HEIC, перешли к другому снимку
   const box = $("vimg"), img = new Image();
   img.onload = () => { if ($("vSize")) $("vSize").textContent = `${img.naturalWidth}×${img.naturalHeight}`; };
   img.src = url;
@@ -666,8 +670,9 @@ function renderPlan() {
     <div class="mfoot"><span class="muted">Сохранится: ${toSave}</span><button class="btn" id="mCancel">Отмена</button>
       <button class="btn main" id="mSave"${errs.length || !toSave ? " disabled" : ""}>Сохранить</button></div>`;
   mbox.querySelectorAll("input[type=date]").forEach(el => el.onchange = () => {
-    const s = job.series[+el.dataset.si]; s.date = el.value; if (!String(s.weight).trim()) s.weight = weightFor(s.date); renderPlan(); });
-  mbox.querySelectorAll("input[data-w]").forEach(el => el.onchange = () => { job.series[+el.dataset.si].weight = el.value; renderPlan(); });
+    // вес, подставленный за прежнюю дату, — заново за новую: иначе он записался бы на новую дату поверх настоящего
+    const s = job.series[+el.dataset.si]; s.date = el.value; if (!String(s.weight).trim() || s.weightAuto) { s.weight = weightFor(s.date); s.weightAuto = true; } renderPlan(); });
+  mbox.querySelectorAll("input[data-w]").forEach(el => el.onchange = () => { const s = job.series[+el.dataset.si]; s.weight = el.value; s.weightAuto = false; renderPlan(); });
   mbox.querySelectorAll("select[data-ri]").forEach(el => el.onchange = () => {
     const r = job.series[+el.dataset.si].rows[+el.dataset.ri]; r.pose = el.value || null; r.replace = false; renderPlan(); });
   mbox.querySelectorAll("input[data-replace]").forEach(el => el.onchange = () => { job.series[+el.dataset.si].rows[+el.dataset.ri].replace = el.checked; renderPlan(); });

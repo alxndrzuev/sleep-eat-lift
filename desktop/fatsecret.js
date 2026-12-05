@@ -120,18 +120,21 @@ async function monthDays(app, user, method, ym, deps) {
   return days.map(x => [new Date(EPOCH + Number(x.date_int) * 864e5).toISOString().slice(0, 10), x]);
 }
 
+/** Число из ответа FatSecret; нет или не число — null (в CSV — пусто, а не «NaN», из-за которого не читалась бы вся таблица). */
+const fin = (x, round) => { const v = Number(x); return x == null || x === '' || !Number.isFinite(v) ? null : round(v); };
+
 /** Питание за месяц: {дата: {kcal, protein, fat, carbs}} (до 0,1). */
 async function month(app, user, ym, deps) {
   const out = {};
   for (const [d, x] of await monthDays(app, user, 'food_entries.get_month.v2', ym, deps))
-    out[d] = {kcal: round1(+x.calories), protein: round1(+x.protein), fat: round1(+x.fat), carbs: round1(+x.carbohydrate)};
+    out[d] = {kcal: fin(x.calories, round1), protein: fin(x.protein, round1), fat: fin(x.fat, round1), carbs: fin(x.carbohydrate, round1)};
   return out;
 }
 
 /** Вес за месяц: {дата: кг}. */
 async function weights(app, user, ym, deps) {
   const out = {};
-  for (const [d, x] of await monthDays(app, user, 'weights.get_month.v2', ym, deps)) if (x.weight_kg) out[d] = round2(+x.weight_kg);
+  for (const [d, x] of await monthDays(app, user, 'weights.get_month.v2', ym, deps)) { const kg = fin(x.weight_kg, round2); if (kg) out[d] = kg; }
   return out;
 }
 
@@ -207,10 +210,11 @@ async function update({dir, app, user, months: [a, b], fetch, timeout, today = n
   const have = new Map(store.read(dir, 'body.csv').map(r => [r.date, r.note]));
   store.upsert(dir, 'body.csv', Object.fromEntries(Object.entries(wt).filter(([d]) => have.get(d) !== 'Весы')
     .map(([d, kg]) => [d, have.has(d) ? {weight_kg: kg} : {weight_kg: kg, note: 'FatSecret'}])));
-  // продукты скачанных дней заменяются целиком: удалённые в дневнике записи этих дней убираются
-  const fresh = new Set(got.map(r => r.id)), inDays = new Set(days);
-  store.remove(dir, 'food_entries.csv', store.read(dir, 'food_entries.csv').filter(r => inDays.has(r.date) && !fresh.has(r.id)).map(r => r.id));
-  store.upsert(dir, 'food_entries.csv', Object.fromEntries(got.map(({id, ...r}) => [id, r])));
+  // продукты скачанных дней заменяются целиком: удалённые в дневнике записи убираются, у изменённых не остаётся старых
+  // клетчатки, сахара и порции (upsert пустое не затирает — поэтому строки этих дней пишутся заново)
+  const inDays = new Set(days);
+  const keep = store.read(dir, 'food_entries.csv').filter(r => !inDays.has(r.date));
+  store.write(dir, 'food_entries.csv', keep.concat(got.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v == null ? '' : typeof v === 'number' ? store.fmtNum(v) : String(v)])))));
   return {ok: true, days: Object.keys(food).length, weights: Object.keys(wt).length, entries: got.length};
 }
 

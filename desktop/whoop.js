@@ -81,7 +81,9 @@ async function collect(app, user, p, start, end, deps) {
   const out = []; let token = null;
   for (;;) {
     const j = await get(app, user, p, {limit: 25, start, end, nextToken: token}, deps);
-    out.push(...(j.records || []));
+    // ответ без списка — не «записей нет»: по пустому списку update() удалил бы тренировки периода
+    if (!j || !Array.isArray(j.records)) throw new WhoopError('api', `${p}: в ответе нет списка записей`);
+    out.push(...j.records);
     token = j.next_token;
     if (!token) return out;
     await deps.sleep(700);                                     // ≤100 запросов в минуту
@@ -166,7 +168,8 @@ async function update({dir, app, user, days, fetch, saveUser, timeout, now = new
   }
   store.upsert(dir, 'whoop_daily.csv', got.rows.daily);
   store.upsert(dir, 'whoop_workouts.csv', got.rows.workouts);
-  const cutoff = new Date(now - (days - 1) * 864e5).toISOString().slice(0, 10);   // край окна +1 день — часовые пояса
+  // край окна +2 дня: дата тренировки — местная, а окно запроса — в UTC (до ±14 ч); у края тренировка могла не попасть в ответ
+  const cutoff = new Date(now - (days - 2) * 864e5).toISOString().slice(0, 10);
   const gone = store.read(dir, 'whoop_workouts.csv').filter(w => w.date >= cutoff && !got.seen.has(w.id)).map(w => w.id);
   const removed = store.remove(dir, 'whoop_workouts.csv', gone);
   return {ok: true, days: Object.keys(got.rows.daily).length, workouts: Object.keys(got.rows.workouts).length, removed};

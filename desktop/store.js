@@ -48,6 +48,7 @@ function parseCsv(text) {
       row.push(cell); rows.push(row); row = []; cell = '';
     } else cell += c;
   }
+  if (q) throw new Error('кавычка не закрыта — файл обрезан или испорчен');   // иначе остаток файла стал бы одной ячейкой
   if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
   return rows;
 }
@@ -58,7 +59,9 @@ const quote = v => /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
 function read(dir, name) {
   const f = path.join(dir, name);
   if (!fs.existsSync(f)) return [];
-  const [head, ...rows] = parseCsv(fs.readFileSync(f, 'utf8'));
+  let parsed;
+  try { parsed = parseCsv(fs.readFileSync(f, 'utf8')); } catch (e) { throw new Error(`${name}: ${e.message}`); }
+  const [head, ...rows] = parsed;
   if (!head) return [];                                                  // пустой файл (0 байт) — строк нет
   const cols = SCHEMA.schema[name], dropped = (SCHEMA.dropped || {})[name] || [];
   // новые колонки добавляются только в конец: старый файл без них читается (пустыми), при записи они появятся;
@@ -69,6 +72,10 @@ function read(dir, name) {
   if (cols && kept.join(',') !== cols.slice(0, kept.length).join(','))
     throw new Error(`${name}: заголовок ${head.every(c => /^[\p{L}_][\p{L}\p{N}_ ]*$/u.test(c)) ? `«${head}»` : 'не тот (первая строка — не названия колонок)'}, ожидался «${cols}»`);
   const all = cols || head;
+  // ячеек больше, чем колонок: разбор сбился (запятая без кавычек) — не читаем, иначе следующая запись потеряет данные.
+  // В ошибке — только номер строки, не её содержимое (ошибка уходит в журнал)
+  const bad = rows.findIndex(r => r.length > head.length && r.slice(head.length).some(c => c !== ''));
+  if (bad >= 0) throw new Error(`${name}, строка ${bad + 2}: ячеек больше, чем колонок`);
   return rows.filter(r => r.length > 1 || r[0] !== '').map(r => Object.fromEntries(all.map(c => [c, r[head.indexOf(c)] ?? ''])));
 }
 

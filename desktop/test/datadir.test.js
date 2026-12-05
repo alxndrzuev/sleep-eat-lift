@@ -109,3 +109,20 @@ test('writeFormat never lowers the format; a broken sel.json counts as missing',
   dd.writeFormat(root, '2.0.1');
   assert.strictEqual(dd.checkFormat(root).format, 2);
 });
+
+test('saveCfg: written whole (temp + rename); unreadable config is set aside, not silently replaced', () => {
+  const ud = tmp();
+  dd.saveCfg(ud, {dataDir: '/x'});
+  dd.saveCfg(ud, {profile: 'a'});
+  assert.deepStrictEqual(dd.readCfg(ud), {dataDir: '/x', profile: 'a'});
+  fs.writeFileSync(path.join(ud, 'config.json'), '{"dataDir": "/x", "pro');
+  dd.saveCfg(ud, {profile: 'b'});
+  assert.strictEqual(fs.readFileSync(path.join(ud, 'config.json.broken'), 'utf8'), '{"dataDir": "/x", "pro');
+  assert.deepStrictEqual(fs.readdirSync(ud).sort(), ['config.json', 'config.json.broken']);
+});
+
+test('appUserData: where Electron keeps SEL settings on Mac, Windows, Linux', () => {
+  assert.strictEqual(dd.appUserData('darwin', {}, '/Users/a'), '/Users/a/Library/Application Support/SEL');
+  assert.strictEqual(dd.appUserData('win32', {APPDATA: 'C:\\Users\\a\\AppData\\Roaming'}, '/h'), path.join('C:\\Users\\a\\AppData\\Roaming', 'SEL'));
+  assert.strictEqual(dd.appUserData('linux', {}, '/home/a'), '/home/a/.config/SEL');
+});

@@ -354,11 +354,15 @@ function createTray() {
 
 async function updateAll(first) {
   if (!DATA || removing) return {};
+  // загрузка за год после подключения не пропускается из-за обычного обновления, начатого раньше: дождаться его
+  if (first) for (let i = 0; updater.busy && i < 600; i++) await new Promise(r => setTimeout(r, 500));
   if (!updater.busy) log.info('обновление данных', {profile: PROFILE, first});
-  const p = updater.runAll(DATA, first);
-  pushStatus();
-  const r = await p;
-  pushStatus();
+  let r;
+  try {
+    const p = updater.runAll(DATA, first);
+    pushStatus();
+    r = await p;
+  } finally { pushStatus(); }                     // кнопки не останутся в «обновляю», даже если обход упал
   if (!r.busy && Object.keys(r).length) reload();
   return r;
 }
@@ -392,13 +396,15 @@ function lockReason() {
 
 /** Сделать профиль id текущим: DATA, свой updater, без чужого незаконченного входа; запомнить. */
 function openProfile(id) {
-  DATA = profiles.dir(ROOT, id); PROFILE = id;
-  updater = updaterLib.create(services, undefined, log);
-  delete pending.fatsecret;
-  store.init(DATA);
+  // сначала всё подготовить; что-то не вышло — ошибка, а прежний профиль остаётся текущим целиком (записи не уйдут другому)
+  const dir = profiles.dir(ROOT, id);
+  store.init(dir);
   profiles.writeRootReadme(ROOT);
   datadir.writeFormat(ROOT, app.getVersion());     // какой формат у папки и какая версия открывала её последней
   if (!TEST) datadir.saveCfg(app.getPath('userData'), {profile: id});
+  DATA = dir; PROFILE = id;
+  updater = updaterLib.create(services, undefined, log);
+  delete pending.fatsecret;
   log.info('профиль открыт', {profile: id});
 }
 

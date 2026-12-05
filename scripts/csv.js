@@ -6,8 +6,8 @@
 //   node scripts/csv.js dir                                        # папка текущего профиля и список профилей
 //   node scripts/csv.js read body.csv [N]                          # последние N строк (по умолчанию 10), JSON
 //   node scripts/csv.js upsert body.csv '{"2026-11-22": {"weight_kg": 75.4, "note": "утро"}}'
-//   node scripts/csv.js remove events.csv 2026-11-10 [ключ…]
-//   supplements.csv — только через «Настройки» (строки одной даты различаются названием)
+//   node scripts/csv.js remove body.csv 2026-11-10 [ключ…]
+//   supplements.csv, events.csv — только через приложение (строки одной даты различаются не только датой)
 //   --profile <id> (в любом месте) — другой профиль, не текущий
 //
 // Папка данных (корень с profiles/): HEALTH_DATA → папка, выбранная в приложении SEL (~/Library/Application Support/SEL/
@@ -29,10 +29,21 @@ function rootDir(env = process.env, userData = datadir.appUserData()) {
 function profileDir(env = process.env, userData = datadir.appUserData(), id) {
   const root = rootDir(env, userData);
   if (!root) return null;
-  if (fs.existsSync(path.join(root, 'profile.json'))) return root;
+  if (fs.existsSync(path.join(root, 'profile.json'))) {        // HEALTH_DATA — сам профиль
+    checkFormat(path.dirname(path.dirname(root)));
+    if (id && path.basename(root) !== id) throw new Error(`HEALTH_DATA — профиль ${path.basename(root)}, а указан --profile ${id}`);
+    return root;
+  }
+  checkFormat(root);
   if (id) { if (!profiles.readMeta(root, id)) throw new Error('Нет такого профиля: ' + id); return profiles.dir(root, id); }
   const cur = profiles.pick(root, env.HEALTH_DATA ? null : datadir.readCfg(userData).profile);
   return cur ? profiles.dir(root, cur) : root;
+}
+
+/** Папку данных обновила более новая SEL — не трогаем (как и само приложение: datadir.checkFormat). */
+function checkFormat(root) {
+  const f = datadir.checkFormat(root);
+  if (!f.ok) throw new Error(`папку данных открывала SEL ${f.app || 'новее'} (формат ${f.format}) — обновите проект, эта версия может испортить данные`);
 }
 
 /** Корень и все профили — для проверок (public_check). */
@@ -42,7 +53,11 @@ function allDirs(root) { return [root, ...profiles.list(root).map(p => profiles.
 function parseArgs(argv) {
   const args = [...argv], i = args.indexOf('--profile');
   let profile;
-  if (i >= 0) { profile = args[i + 1]; args.splice(i, 2); }
+  if (i >= 0) {
+    profile = args[i + 1];
+    if (!profile || profile.startsWith('--')) throw new Error('--profile без имени профиля');   // иначе запись ушла бы в текущий
+    args.splice(i, 2);
+  }
   return {args, profile};
 }
 

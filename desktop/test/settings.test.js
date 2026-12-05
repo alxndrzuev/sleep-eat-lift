@@ -199,13 +199,18 @@ test('parseKg: comma or dot, spaces; not a number or outside 20–300 → error'
   for (const bad of ['abc', '0', '500', '', '80,1,2', null]) assert.throws(() => settings.parseKg(bad), /Вес: число от 20 до 300/);
 });
 
-test('saveWeight writes only weight_kg on that date, keeps note and other dates', () => {
+test('saveWeight: weight on that date; a corrected weight from FatSecret or the scale becomes manual, own notes stay', () => {
   const dir = tmp();
-  store.upsert(dir, 'body.csv', {'2026-11-01': {weight_kg: 80, note: 'FatSecret'}, '2026-11-02': {weight_kg: 81}});
+  store.upsert(dir, 'body.csv', {'2026-11-01': {weight_kg: 80, note: 'FatSecret'}, '2026-11-02': {weight_kg: 81, note: 'после бани'},
+                                 '2026-11-03': {weight_kg: 80.4, note: 'Весы', fat_pct: 20.1, impedance: 510}, '2026-11-04': {weight_kg: 80.2, note: 'Весы', fat_pct: 20}});
   settings.saveWeight(dir, '2026-11-01', '79,5', '2026-11-23');
+  settings.saveWeight(dir, '2026-11-02', 81.3, '2026-11-23');
+  settings.saveWeight(dir, '2026-11-03', 80.9, '2026-11-23');
+  settings.saveWeight(dir, '2026-11-04', '80,2', '2026-11-23');                    // то же число — источник не меняется
   settings.saveWeight(dir, '2026-11-10', 82, '2026-11-23');
-  assert.deepStrictEqual(store.read(dir, 'body.csv').map(r => [r.date, r.weight_kg, r.note]),
-    [['2026-11-01', '79.5', 'FatSecret'], ['2026-11-02', '81', ''], ['2026-11-10', '82', '']]);
+  assert.deepStrictEqual(store.read(dir, 'body.csv').map(r => [r.date, r.weight_kg, r.note, r.fat_pct, r.impedance]),
+    [['2026-11-01', '79.5', '', '', ''], ['2026-11-02', '81.3', 'после бани', '', ''], ['2026-11-03', '80.9', '', '', ''],
+     ['2026-11-04', '80.2', 'Весы', '20', ''], ['2026-11-10', '82', '', '', '']]);
   assert.throws(() => settings.saveWeight(dir, '2026-12-01', 80, '2026-11-23'), /Дата/);
   assert.throws(() => settings.saveWeight(dir, 'x', 80, '2026-11-23'), /Дата/);
 });

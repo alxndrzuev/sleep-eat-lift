@@ -56,3 +56,12 @@ test('saver keeps the file it started with: a sign-in started in one profile wri
   assert.strictEqual(secrets.read(path.join(a, 'whoop.json')).refresh_token, 'ivan');
   assert.ok(!fs.existsSync(path.join(b, 'whoop.json')));
 });
+
+test('unreadable secrets file is not overwritten or removed (old layout kept app keys there)', () => {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sec-bad-')), 'whoop.json');
+  fs.writeFileSync(f, '{"client_id": "app", "refresh_token": "r"');               // обрезан
+  assert.throws(() => secrets.save(f, {refresh_token: 'new'}));
+  assert.throws(() => secrets.clear(f));
+  assert.strictEqual(fs.readFileSync(f, 'utf8'), '{"client_id": "app", "refresh_token": "r"');
+  assert.deepStrictEqual(secrets.read(path.join(path.dirname(f), 'none.json')), {});
+});

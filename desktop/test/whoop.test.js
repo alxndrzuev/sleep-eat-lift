@@ -102,3 +102,13 @@ test('hung request or body → network error after the timeout (API and token), 
       assert.strictEqual(fs.readFileSync(path.join(dir, 'whoop_daily.csv'), 'utf8'), before);
     }
 });
+
+test('a response without a records list is an error, not «nothing there» (workouts would be pruned)', async () => {
+  const dir = tmp();
+  store.upsert(dir, 'whoop_workouts.csv', {'w-old': {date: '2026-11-19', start: '2026-11-19 10:00', sport: 'running'}});
+  const fetch = async () => json({next_token: null});
+  const r = await whoop.update({dir, app: APP, user: {access_token: 'a', refresh_token: 'r', expires_at: Date.now() / 1000 + 3600}, days: 14,
+                                fetch, saveUser: () => {}, now: new Date('2026-11-21T10:00:00Z'), sleep: async () => {}});
+  assert.strictEqual(r.ok, false);
+  assert.deepStrictEqual(store.read(dir, 'whoop_workouts.csv').map(w => w.id), ['w-old']);
+});

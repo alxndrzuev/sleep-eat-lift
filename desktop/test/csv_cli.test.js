@@ -74,3 +74,14 @@ test('unknown file or command is an error, nothing written', () => {
   assert.throws(() => csv.run(['add', 'body.csv'], dir), /команды/);
   assert.ok(!fs.existsSync(path.join(dir, 'data.js')));
 });
+
+test('CLI refuses: --profile without a name, HEALTH_DATA of one profile with --profile of another, data folder from a newer SEL', () => {
+  const {ud, root, a, b} = twoProfiles();
+  assert.throws(() => csv.parseArgs(['upsert', 'body.csv', '{}', '--profile']), /без имени/);
+  assert.throws(() => csv.parseArgs(['--profile', '--x']), /без имени/);
+  assert.throws(() => csv.profileDir({HEALTH_DATA: a.dir}, '/nope', b.id), /указан --profile/);
+  assert.strictEqual(csv.profileDir({HEALTH_DATA: a.dir}, '/nope', a.id), a.dir);
+  fs.writeFileSync(path.join(root, 'sel.json'), JSON.stringify({format: 99, app: '9.0.0'}));
+  assert.throws(() => csv.profileDir({}, ud), /9\.0\.0/);
+  assert.throws(() => csv.profileDir({HEALTH_DATA: a.dir}, '/nope'), /9\.0\.0/);
+});

@@ -4,8 +4,14 @@ const fs = require('node:fs');
 
 const TOKENS = ['access_token', 'access_secret', 'refresh_token', 'expires_at'];
 
+/** Поля файла; нет файла — пусто. Не читается или не JSON — ошибка: иначе save() и clear() затёрли бы файл вместе с
+ *  тем, что в нём есть (в старой раскладке — ключи приложений). */
 function read(f) {
-  try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return {}; }
+  let text;
+  try { text = fs.readFileSync(f, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return {}; throw e; }
+  const j = JSON.parse(text);
+  if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error(`${f}: не объект JSON`);
+  return j;
 }
 
 function writeJson(f, obj) {

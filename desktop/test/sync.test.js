@@ -79,3 +79,23 @@ test('runAll writes to the log: what came, how long, the error', async () => {
   assert.deepStrictEqual(f2, {first: undefined, error: 'нет связи', kind: 'network'});
   assert.ok(ms1 >= 0 && ms2 >= 0);
 });
+
+test('runAll: sync.json not writable — that service gets an error, the next one still updates', async () => {
+  const dir = tmp(), done = [];
+  fs.mkdirSync(path.join(dir, 'sync.json'));                                     // вместо файла — папка: запись упадёт
+  const u = updater.create({
+    fatsecret: {connected: () => true, update: async () => { done.push('fatsecret'); return {ok: true}; }},
+    whoop: {connected: () => true, update: async () => { done.push('whoop'); return {ok: true}; }},
+  }, () => new Date('2026-11-22T08:30:00Z'));
+  const r = await u.runAll(dir);
+  assert.deepStrictEqual(done, ['fatsecret', 'whoop']);
+  assert.strictEqual(r.fatsecret.ok, false);
+  assert.match(u.status.fatsecret.lastError, /sync\.json/);
+  assert.strictEqual(u.busy, false);
+});
+
+test('since: a weight from the scale is not a FatSecret download', () => {
+  const dir = tmp();
+  store.upsert(dir, 'body.csv', {'2026-11-01': {weight_kg: 80, note: 'FatSecret'}, '2026-12-05': {weight_kg: 80.2, note: 'Весы'}});
+  assert.strictEqual(updater.since(dir, 'fatsecret'), '2026-11-01');
+});

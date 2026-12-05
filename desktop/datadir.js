@@ -27,9 +27,13 @@ function current(userData) {
 }
 
 /** Дописать поля в настройки приложения (остальные не трогаем). */
+/** Дописать поля в настройки: целиком во временный файл и переименовать (обрыв записи не оставит пустой файл).
+ *  Нечитаемые настройки не затираются молча — откладываются рядом (config.json.broken). */
 function saveCfg(userData, patch) {
   fs.mkdirSync(userData, {recursive: true});
-  fs.writeFileSync(cfgFile(userData), JSON.stringify(Object.assign(readCfg(userData), patch), null, 2));
+  const f = cfgFile(userData);
+  if (fs.existsSync(f)) { try { JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { fs.copyFileSync(f, f + '.broken'); } }
+  require('./store').atomicWrite(f, JSON.stringify(Object.assign(readCfg(userData), patch), null, 2));
 }
 
 const save = (userData, dir) => saveCfg(userData, {dataDir: dir});
@@ -59,7 +63,12 @@ function migrate(oldUserData, userData) {
 const defaultDir = documents => path.join(documents, 'SEL', 'data');
 
 /** Папка настроек приложения (как app.getPath('userData')) — для скриптов сборки и разработки вне Electron. */
-const appUserData = () => path.join(os.homedir(), 'Library', 'Application Support', 'SEL');
+/** Настройки приложения SEL, как их кладёт Electron (app.getPath('userData')): Mac — Library/Application Support,
+ *  Windows — %APPDATA%, Linux — ~/.config. Для скриптов вне приложения (csv.js, public_check, codex_review). */
+const appUserData = (platform = process.platform, env = process.env, home = os.homedir()) =>
+  platform === 'darwin' ? path.join(home, 'Library', 'Application Support', 'SEL')
+  : platform === 'win32' ? path.join(env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'SEL')
+  : path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'SEL');
 
 /** Папка данных из настроек приложения или null. */
 const configured = () => current(appUserData()).dir;

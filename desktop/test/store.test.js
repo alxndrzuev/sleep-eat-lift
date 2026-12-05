@@ -46,8 +46,8 @@ test('upsert: null does not overwrite, numbers trimmed, sorted, LF', () => {
 test('csv quoting of commas and quotes', () => {
   const {dir} = tmpDocs();
   store.init(dir);
-  store.upsert(dir, 'events.csv', {'2026-01-01': {type: 'другое', description: 'а, "б"'}});
-  assert.deepStrictEqual(store.read(dir, 'events.csv')[0].description, 'а, "б"');
+  store.upsert(dir, 'plans.csv', {'2026-01-01': {text: 'а, "б"\nв'}});
+  assert.deepStrictEqual(store.read(dir, 'plans.csv')[0].text, 'а, "б"\nв');
 });
 
 test('data.js is RAW with numbers, built on request and never written to disk', () => {
@@ -211,4 +211,22 @@ test('header error does not carry a data row into the message (it goes to the lo
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'body.csv'), '2026-11-01,80.5,утро\n');
   assert.throws(() => store.read(dir, 'body.csv'), e => !e.message.includes('80.5') && /не названия колонок/.test(e.message));
+});
+
+test('broken CSV is not read as success (the next write would lose history): unclosed quote, extra cells', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'plans.csv'), 'start,text\n2026-11-01,"обрезано\n2026-11-02,ещё\n');
+  assert.throws(() => store.read(dir, 'plans.csv'), /plans\.csv: кавычка не закрыта/);
+  assert.throws(() => store.upsert(dir, 'plans.csv', {'2026-11-03': {text: 'x'}}), /кавычка/);
+  assert.ok(fs.readFileSync(path.join(dir, 'plans.csv'), 'utf8').includes('обрезано'));
+  fs.writeFileSync(path.join(dir, 'body.csv'), 'date,weight_kg,note,fat_pct,impedance\n2026-11-01,80,утро, без кавычек,20,510\n');
+  assert.throws(() => store.read(dir, 'body.csv'), e => /строка 2: ячеек больше/.test(e.message) && !e.message.includes('утро'));
+  fs.writeFileSync(path.join(dir, 'body.csv'), 'date,weight_kg,note,fat_pct,impedance\n2026-11-01,80,утро,,,,\n');   // лишние пустые — не беда
+  assert.strictEqual(store.read(dir, 'body.csv')[0].weight_kg, '80');
+});
+
+test('events.csv: not by key from the command line (two events of one evening)', () => {
+  const dir = tmp();
+  assert.throws(() => store.upsert(dir, 'events.csv', {'2026-11-01': {type: 'x'}}), /только через приложение/);
+  assert.throws(() => store.remove(dir, 'events.csv', ['2026-11-01']), /только через приложение/);
 });
