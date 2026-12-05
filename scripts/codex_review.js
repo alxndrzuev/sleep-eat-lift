@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Ревью кода через Codex CLI (подписка ChatGPT) — перед push в GitHub.
 //
-// Codex смотрит коммиты в чистой копии репозитория (git worktree во временной папке): там только то, что в git,
-// — без CLAUDE.local.md, secrets/ и прочего из .gitignore. Запуск — без настроек пользователя (~/.codex/config.toml:
-// плагины, MCP-серверы), только чтение, без сохранения сессии; вход — тот же, что у codex login.
+// Codex смотрит коммиты в отдельном клоне репозитория во временной папке: там только то, что в git, — без
+// CLAUDE.local.md, secrets/ и прочего из .gitignore. Команды Codex идут в его песочнице (проверено на Mac): только чтение,
+// а домашняя папка (папка данных SEL, настройки, ~/.claude, сам проект) и внешние диски закрыты и для чтения — тесты,
+// которые ищут настоящую папку данных, её не найдут. Без настроек пользователя (~/.codex/config.toml: плагины,
+// MCP-серверы), без сохранения сессии; вход — тот же, что у codex login.
 //
 //   node scripts/codex_review.js              # что ещё не отправлено в GitHub: origin/main..HEAD
 //   node scripts/codex_review.js A..B         # любой диапазон коммитов
@@ -48,13 +50,22 @@ function prompt({from, to}) {
   ].join('\n');
 }
 
-/** Аргументы codex: без настроек пользователя, только чтение, ответ — в файл out. */
-function codexArgs(out) {
+/** Что закрыть для чтения командам Codex: домашняя папка целиком и внешние диски (там бывают копии Time Machine). */
+const closed = (home = os.homedir()) => [home, '/Volumes'];
+
+/** Аргументы codex: без настроек пользователя; песочница — только чтение, closed() закрыто; ответ — в файл out. */
+function codexArgs(out, deny = closed()) {
+  const fsRules = deny.map(d => `${JSON.stringify(d)}="none"`).join(', ');
   return ['exec', 'review', '--ignore-user-config', '--ephemeral',
-    '-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"',
-    '-c', `model_reasoning_effort="${EFFORT}"`,
+    '-c', 'default_permissions="sel-review"', '-c', 'permissions.sel-review.extends=":read-only"',
+    '-c', `permissions.sel-review.filesystem={${fsRules}}`,
+    '-c', 'approval_policy="never"', '-c', `model_reasoning_effort="${EFFORT}"`,
     '-o', out, '-'];
 }
+
+/** Окружение codex: git без ~/.gitconfig (он закрыт песочницей), тесты — без настоящей папки данных. */
+const codexEnv = (tmp, env = process.env) =>
+  ({...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', HEALTH_DATA: path.join(tmp, 'no-data')});
 
 const git = (...a) => execFileSync('git', a, {cwd: ROOT, encoding: 'utf8'}).trim();
 
@@ -63,32 +74,33 @@ function main() {
   const v = spawnSync('codex', ['--version']);
   if (v.error || v.status !== 0) { console.error('Нет codex: brew install codex, потом codex login'); return 1; }
 
-  let to;
-  try { git('rev-parse', '--verify', `${range.from}^{commit}`); to = git('rev-parse', '--verify', `${range.to}^{commit}`); }
+  let from, to;
+  try { from = git('rev-parse', '--verify', `${range.from}^{commit}`); to = git('rev-parse', '--verify', `${range.to}^{commit}`); }
   catch { console.error(`Нет такого коммита: ${range.from}..${range.to}`); return 1; }
-  const log = git('log', '--oneline', `${range.from}..${range.to}`);
+  const log = git('log', '--oneline', `${from}..${to}`);
   if (!log) { console.log(`Нечего проверять: в ${range.from}..${range.to} нет коммитов.`); return 0; }
   if (git('status', '--porcelain')) console.log('Внимание: незакоммиченные правки в ревью не попадут.\n');
   console.log(`Ревью Codex: ${range.from}..${range.to}\n${log}\n`);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sel-codex-review-'));
-  const wt = path.join(tmp, 'repo'), out = path.join(tmp, 'review.md'), codexLog = path.join(tmp, 'codex.log');
-  git('worktree', 'add', '--detach', wt, to);
   try {
-    const r = spawnSync('codex', codexArgs(out), {cwd: wt, input: prompt(range), encoding: 'utf8', maxBuffer: 1 << 28});
-    fs.writeFileSync(codexLog, `${r.stdout || ''}\n${r.stderr || ''}`);
+    const repo = path.join(tmp, 'repo'), out = path.join(tmp, 'review.md');
+    git('clone', '-q', '--no-hardlinks', '--no-checkout', ROOT, repo);
+    execFileSync('git', ['checkout', '-q', '--detach', to], {cwd: repo});
+    // в указаниях — хеши: в клоне свои HEAD и origin, имена из этого репозитория там значат другое
+    const r = spawnSync('codex', codexArgs(out), {cwd: repo, env: codexEnv(tmp), input: prompt({from, to}),
+                                                   encoding: 'utf8', maxBuffer: 1 << 28});
     const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '';
     if (r.status !== 0 || !text) {
       console.error(`Codex не справился (код ${r.status}). Вывод:\n${(r.stderr || r.stdout || '').trim().split('\n').slice(-30).join('\n')}`);
       return 1;
     }
-    console.log(text.replaceAll(fs.realpathSync(wt) + path.sep, '').replaceAll(wt + path.sep, ''));   // пути — от корня проекта
+    console.log(text.replaceAll(fs.realpathSync(repo) + path.sep, '').replaceAll(repo + path.sep, ''));   // пути — от корня проекта
     return 0;
   } finally {
-    try { git('worktree', 'remove', '--force', wt); } catch { git('worktree', 'prune'); }
     fs.rmSync(tmp, {recursive: true, force: true});
   }
 }
 
-module.exports = {parseRange, prompt, codexArgs};
+module.exports = {parseRange, prompt, codexArgs, codexEnv, closed};
 if (require.main === module) process.exitCode = main();
