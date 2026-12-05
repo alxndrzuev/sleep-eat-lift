@@ -74,3 +74,14 @@ test('loginOptions и startedAtLogin: Mac — по системе, Windows — �
   assert.strictEqual(tray.startedAtLogin({platform: 'win32', argv: ['SEL.exe', '--hidden']}), true);
   assert.strictEqual(tray.startedAtLogin({platform: 'win32', argv: ['SEL.exe']}), false);
 });
+
+test('значки трея есть, это PNG нужного размера, и они упакованы', () => {
+  const dir = path.join(__dirname, '..', 'tray');
+  for (const [f, w] of [['trayTemplate.png', 16], ['trayTemplate@2x.png', 32], ['tray.png', 16], ['tray@2x.png', 32]]) {
+    const b = fs.readFileSync(path.join(dir, f));
+    assert.strictEqual(b.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', f);
+    assert.strictEqual(b.readUInt32BE(16), w, f + ' ширина');
+    assert.strictEqual(b.readUInt32BE(20), w, f + ' высота');
+  }
+  assert.ok(require('../package.json').build.files.includes('tray/*.png'), 'tray/*.png нет в build.files');
+});
