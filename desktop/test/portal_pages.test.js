@@ -170,3 +170,20 @@ test('«Весы» on «Настройки»: Mac only, tester without writing, 
   assert.deepStrictEqual(pkg.build.mac.extraResources, [{from: 'native/build/selscale', to: 'selscale'}]);
   assert.ok(pkg.build.mac.extendInfo.NSBluetoothAlwaysUsageDescription);
 });
+
+test('«Настройки»: вкладки «Общие» и «Интеграции»; сервисы и весы — в «Интеграциях», «О себе» и цели — в «Общих»', () => {
+  const s = source('settings.html');
+  assert.ok(s.includes('<button data-tab="general">Общие</button><button data-tab="integrations">Интеграции</button>'));
+  const tabOf = id => {
+    const i = s.indexOf(`<div class="card" id="${id}"`), g = s.indexOf('<div class="tab" data-tab="general"'), n = s.indexOf('<div class="tab" data-tab="integrations"');
+    assert.ok(i > 0, id);
+    return n < g ? (i > g ? 'general' : 'integrations') : (i > n ? 'integrations' : 'general');
+  };
+  for (const id of ['fatsecret', 'whoop', 'scale']) assert.strictEqual(tabOf(id), 'integrations', id);
+  for (const id of ['person', 'history', 'plan', 'supps']) assert.strictEqual(tabOf(id), 'general', id);
+  assert.ok(!s.includes('scHeight'), 'рост и прочее — не в карточке весов');
+  for (const call of ['H.person()', 'H.savePerson(']) assert.ok(s.includes(call), call);
+  assert.ok(s.includes("$('#personWho').textContent"), 'имя профиля — текстом');
+  const pre = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
+  for (const ch of ["'health:person'", "'health:personSave'"]) assert.ok(pre.includes(ch), ch);
+});

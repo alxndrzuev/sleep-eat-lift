@@ -75,6 +75,34 @@ function rename(root, id, name) {
   writeMeta(root, id, Object.assign(m, {name: cleanName(name)}));
 }
 
+/** О человеке (для процента жира с весов): рост, год рождения, пол — в profile.json (height_cm, birth_year, sex). */
+function person(root, id) {
+  const m = readMeta(root, id) || {};
+  return {height: m.height_cm ?? null, birthYear: m.birth_year ?? null, sex: m.sex ?? null};
+}
+
+/** Сохранить из «Настроек» → «Общие». Только переданные поля; пустое — убрать. year — текущий год (предел года рождения). */
+function savePerson(root, id, v = {}, year = new Date().getFullYear()) {
+  const m = readMeta(root, id);
+  if (!m) throw new Error('Нет такого профиля: ' + id);
+  const num = (k, col, lo, hi, what) => {
+    if (!(k in v)) return;
+    const s = String(v[k] ?? '').trim();
+    if (s === '') { delete m[col]; return; }
+    const n = Number(s.replace(',', '.'));
+    if (!Number.isFinite(n) || n < lo || n > hi) throw new Error(`${what}: от ${lo} до ${hi}`);
+    m[col] = Math.round(n);
+  };
+  num('height', 'height_cm', 100, 250, 'Рост, см');
+  num('birthYear', 'birth_year', 1900, year, 'Год рождения');
+  if ('sex' in v) {
+    if (!['m', 'f', '', null, undefined].includes(v.sex)) throw new Error('Пол: мужской или женский');
+    if (v.sex) m.sex = v.sex; else delete m.sex;
+  }
+  writeMeta(root, id, m);
+  return person(root, id);
+}
+
 /** Какой профиль открыть: wanted, если есть; иначе первый; профилей нет — null. */
 function pick(root, wanted) {
   const all = list(root);
@@ -200,4 +228,4 @@ function firstOpen() {
   return id => !seen.has(id) && !!seen.add(id);
 }
 
-module.exports = {firstOpen, writeRootReadme, needsMigration, migrate, resume, oldRootData, adoptOld, KNOWN, slug, cleanName, dir, list, create, rename, pick, photoCount, remove, readMeta, writeMeta, PROFILES};
+module.exports = {firstOpen, writeRootReadme, needsMigration, migrate, resume, oldRootData, adoptOld, KNOWN, slug, cleanName, dir, list, create, rename, pick, photoCount, remove, readMeta, writeMeta, person, savePerson, PROFILES};

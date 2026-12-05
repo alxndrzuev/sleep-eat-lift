@@ -212,3 +212,19 @@ test('firstOpen: true only the first time a profile is opened in this run (updat
   assert.deepStrictEqual(['a', 'b', 'a', 'b', 'c'].map(first), [true, true, false, false, true]);
   assert.strictEqual(pr.firstOpen()('a'), true);                    // новый запуск приложения — заново
 });
+
+test('person (height, birth year, sex) — in profile.json; empty field removes it; limits', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'prof-person-'));
+  const {id} = pr.create(root, 'Анна', '2026-12-05');
+  assert.deepStrictEqual(pr.person(root, id), {height: null, birthYear: null, sex: null});
+  assert.deepStrictEqual(pr.savePerson(root, id, {height: '184', birthYear: '1993', sex: 'm'}, 2026), {height: 184, birthYear: 1993, sex: 'm'});
+  assert.deepStrictEqual(pr.readMeta(root, id), {name: 'Анна', created: '2026-12-05', height_cm: 184, birth_year: 1993, sex: 'm'});
+  assert.deepStrictEqual(pr.savePerson(root, id, {height: '183,6', birthYear: '', sex: ''}, 2026), {height: 184, birthYear: null, sex: null});
+  assert.deepStrictEqual(pr.readMeta(root, id), {name: 'Анна', created: '2026-12-05', height_cm: 184});
+  assert.throws(() => pr.savePerson(root, id, {height: '40'}, 2026), /Рост, см: от 100 до 250/);
+  assert.throws(() => pr.savePerson(root, id, {birthYear: '2030'}, 2026), /Год рождения: от 1900 до 2026/);
+  assert.throws(() => pr.savePerson(root, id, {sex: 'x'}, 2026), /Пол/);
+  assert.throws(() => pr.savePerson(root, 'nope', {height: '180'}, 2026), /Нет такого профиля/);
+  pr.rename(root, id, 'Анна К.');
+  assert.strictEqual(pr.readMeta(root, id).height_cm, 184, 'переименование не теряет рост');
+});
