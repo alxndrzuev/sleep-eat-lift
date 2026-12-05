@@ -34,3 +34,23 @@ test('paths outside photos rejected', () => {
     assert.throws(() => pfs.read(root, bad), /недопустимый путь/, bad);
   assert.throws(() => pfs.write(root, '../x', new Uint8Array([1])), /недопустимый путь/);
 });
+
+test('remove: a folder only if empty (a broken index entry pointing at originals/ does not wipe it)', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pfs-rm-'));
+  pfs.write(root, 'originals/a.jpg', new Uint8Array([1]));
+  assert.throws(() => pfs.remove(root, 'originals'));
+  assert.ok(fs.existsSync(path.join(root, 'originals', 'a.jpg')));
+  pfs.remove(root, 'originals/a.jpg');
+  pfs.remove(root, 'originals');
+  assert.ok(!fs.existsSync(path.join(root, 'originals')));
+});
+
+test('write: a link named like the temporary file is not followed', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pfs-tmp-')), outside = fs.mkdtempSync(path.join(os.tmpdir(), 'pfs-out-'));
+  fs.writeFileSync(path.join(outside, 'victim'), 'keep');
+  fs.mkdirSync(path.join(root, 'view'));
+  fs.symlinkSync(path.join(outside, 'victim'), path.join(root, 'view', `a.jpg.${process.pid}.tmp`));
+  pfs.write(root, 'view/a.jpg', new Uint8Array([7]));
+  assert.strictEqual(fs.readFileSync(path.join(outside, 'victim'), 'utf8'), 'keep');
+  assert.deepStrictEqual([...fs.readFileSync(path.join(root, 'view', 'a.jpg'))], [7]);
+});

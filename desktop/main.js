@@ -197,8 +197,8 @@ const scaleRx = scale.createReceiver({offset: scaleCfg().offset, onOffset: o => 
   const c = scaleCfg(), id = scaleProfile(c);
   if (!id) return;
   const r = scale.record(profiles.dir(ROOT, id), m, profiles.person(ROOT, id));
-  if (r.written) log.info('вес с весов записан', {profile: id, date: r.date});
-  else if (r.why === 'far') log.info('вес с весов не записан: далеко от прежнего (кто-то другой?)', {profile: id, date: r.date});
+  if (r.written) log.info('вес с весов записан', {profile: id});               // без даты и веса: в журнал — не данные
+  else if (r.why === 'far') log.info('вес с весов не записан: далеко от прежнего (кто-то другой?)', {profile: id});
   pushScale();
 }});
 
@@ -224,7 +224,7 @@ function syncScale() {
 function scaleInfo() {
   const c = scaleCfg(), id = scaleProfile(c);
   let last = null;
-  if (id) {
+  if (id && id === PROFILE) {                    // последнее взвешивание — только своему профилю, не «Настройкам» другого человека
     const r = store.read(profiles.dir(ROOT, id), 'body.csv').filter(x => x.note === scale.NOTE).pop();
     if (r) last = {date: r.date, kg: Number(r.weight_kg), fat: r.fat_pct === '' ? null : Number(r.fat_pct)};
   }
@@ -365,7 +365,8 @@ async function updateAll(first) {
 
 function ipc(channel, fn) {
   ipcMain.handle(channel, (e, ...args) => {
-    if (!e.senderFrame || !e.senderFrame.url.startsWith('app://h/')) { log.warn('запрос не со страницы SEL', {channel}); throw new Error('недоступно'); }
+    // только страницы самого приложения (portal/), не файлы из папки данных
+    if (!e.senderFrame || !e.senderFrame.url.startsWith('app://h/portal/')) { log.warn('запрос не со страницы SEL', {channel}); throw new Error('недоступно'); }
     try {
       const r = fn(...args);
       return r && typeof r.then === 'function' ? r.catch(err => { log.warn(`ошибка ${channel}`, err); throw err; }) : r;
@@ -572,7 +573,7 @@ function createWindow() {
   // закрыть окно = спрятать в трей (SEL работает дальше); выход (⌘Q, «Выйти из SEL», установщик) — закрывает по-настоящему
   win.on('close', e => { if (tray && !quitting) { e.preventDefault(); hideWin(); } });
   win.on('session-end', () => { quitting = true; });   // Windows: выход из системы / выключение — не держать окно
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://h/')) e.preventDefault(); });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://h/portal/')) e.preventDefault(); });
   win.webContents.setWindowOpenHandler(({url}) => {
     if (settings.externalAllowed(url)) shell.openExternal(url);
     return {action: 'deny'};

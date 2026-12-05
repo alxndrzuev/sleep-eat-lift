@@ -15,7 +15,8 @@ const store = require('../desktop/store');
 const ROOT = path.join(__dirname, '..');
 const DATE = /^\d{4}-\d{2}-\d{2}([T ][\d:.]+)?(Z|[+-]\d{2}:?\d{2})?$/;
 const SKIP = ['portal/vendor/'];
-const PRIVATE_DIRS = ['secrets/', 'photo-bench-own/'];   // в репозитории, но только в .gitignore: ключи приложений, свои снимки набора
+const PRIVATE_DIRS = ['secrets/', 'photo-bench-own/', 'dist/'];   // в репозитории, но только в .gitignore: ключи приложений, свои снимки набора, сборки
+const PRIVATE_FILES = ['CLAUDE.local.md'];                      // личные заметки проекта — только в .gitignore
 
 /** Все строки и числа из JSON (вглубь), кроме true/false и null. */
 function strings(v, out = []) {
@@ -34,7 +35,13 @@ function needles(data) {
   for (const f of list(data, '.csv')) {
     const rows = lines(path.join(data, f)).slice(1);
     // пустые колонки в конце строки (новые колонки схемы) не мешают узнать строку, скопированную до них
-    for (const r of rows.map(x => x.replace(/,+$/, ''))) if (r.length >= 25) out.set(r, `строка ${f}`);
+    for (const raw of rows) {
+      const r = raw.replace(/,+$/, '');
+      if (raw.length >= 25) out.set(raw, `строка ${f}`);
+      if (r.length >= 25) out.set(r, `строка ${f}`);
+      // вес — короткая строка «дата,вес»: её копия в публичном файле — тоже личное
+      if (f === 'body.csv' && /^\d{4}-\d{2}-\d{2},\d/.test(r)) out.set(r.split(',').slice(0, 2).join(','), 'вес из body.csv');
+    }
     if (f === 'whoop_workouts.csv')
       for (const r of rows) { const id = r.split(',')[0]; if (id.length >= 12) out.set(id, 'id тренировки Whoop'); }
     if (f === 'food_entries.csv') {                                     // названия бывают в кавычках с запятыми — читаем как CSV
@@ -114,7 +121,7 @@ function repoSecretNeedles(root) {
 }
 
 /** Файлы, которые попадут в git, из папок, которые должны быть только в .gitignore. */
-const privateTracked = files => files.filter(p => PRIVATE_DIRS.some(d => p.startsWith(d)));
+const privateTracked = files => files.filter(p => PRIVATE_DIRS.some(d => p.startsWith(d)) || PRIVATE_FILES.includes(p));
 
 /** Почта для коммитов в этом репозитории — noreply GitHub. */
 function authorOk(root) {
@@ -127,13 +134,10 @@ const hasData = data => !!data && fs.existsSync(data) &&
   allDirs(data).some(d => fs.existsSync(path.join(d, 'secrets')) || list(d, '.csv').length > 0);
 
 function main() {
-  const data = rootDir();
-  if (!hasData(data)) {
-    console.log(`Папка данных не найдена (${data || 'не выбрана в SEL'}) — сверять не с чем`);
-    return 0;
-  }
-  const files = publicFiles(ROOT);
-  const found = leaks(ROOT, files, allDirs(data));
+  const data = rootDir(), files = publicFiles(ROOT);
+  // без папки данных SEL сверять CSV не с чем, но ключи репозитория, папки не для git, ссылки и почту — проверяем всегда
+  if (!hasData(data)) console.log(`Папка данных не найдена (${data || 'не выбрана в SEL'}) — CSV сверять не с чем`);
+  const found = leaks(ROOT, files, hasData(data) ? allDirs(data) : []);
   for (const [p, kind] of found) console.log(`ЛИЧНОЕ: ${p} — ${kind}`);
   for (const p of privateTracked(files)) {
     console.log(`ЛИЧНОЕ: ${p} — папка не для git (должна быть в .gitignore): git rm --cached ${p}`);

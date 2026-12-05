@@ -37,3 +37,10 @@ test('CSP: nothing from outside, no plugins, wasm allowed for photos', () => {
   assert.ok(dir['script-src'].includes("'wasm-unsafe-eval'"));
   assert.ok(!dir['script-src'].includes("'unsafe-eval'"));
 });
+
+test('from the photo folder — only pictures and photos.js: a page or script put into the data is not served', () => {
+  for (const u of ['app://h/data/photos/x.html', 'app://h/data/photos/view/x.js', 'app://h/data/photos/x.svg', 'app://h/data/photos/originals/x'])
+    assert.strictEqual(resolve(u, PORTAL, DATA), null, u);
+  for (const u of ['app://h/data/photos/originals/IMG_1.HEIC', 'app://h/data/photos/thumbs/a.jpg', 'app://h/data/photos/zones/a.png'])
+    assert.ok(resolve(u, PORTAL, DATA), u);
+});

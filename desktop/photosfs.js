@@ -2,6 +2,7 @@
 // подобие FileSystemDirectoryHandle: portal/photos_fs.js). Любой путь наружу — ошибка «недопустимый путь».
 const fs = require('node:fs');
 const path = require('node:path');
+const {atomicWrite} = require('./store');
 
 function safe(root, rel, allowRoot = false) {
   const parts = String(rel).split('/');
@@ -35,16 +36,17 @@ function read(root, rel) {
 function write(root, rel, bytes) {
   const p = safe(root, rel);
   fs.mkdirSync(path.dirname(p), {recursive: true});
-  fs.writeFileSync(p + '.tmp', Buffer.from(bytes));
-  fs.renameSync(p + '.tmp', p);
+  atomicWrite(p, Buffer.from(bytes));
 }
 
 function mkdir(root, rel) { fs.mkdirSync(safe(root, rel), {recursive: true}); }
 
+/** Удалить файл (страница удаляет только файлы). Папку — только пустую: испорченная запись индекса, указавшая на
+ *  originals/, не сотрёт все оригиналы. */
 function remove(root, rel) {
   const p = safe(root, rel);
   if (!fs.existsSync(p)) throw notFound(rel);
-  fs.rmSync(p, {recursive: true});
+  if (fs.lstatSync(p).isDirectory()) fs.rmdirSync(p); else fs.rmSync(p);
 }
 
 function exists(root, rel) {

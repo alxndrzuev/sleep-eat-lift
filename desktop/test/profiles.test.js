@@ -127,19 +127,20 @@ test('migrate moves what the app knows into the profile, leaves the rest', () =>
   assert.strictEqual(json(dir, 'secrets', 'whoop.json').refresh_token, 'rt');
   for (const f of ['body.csv', 'photos', 'docs', 'sync.json', 'secrets/fatsecret.json', 'secrets/whoop.json'])
     assert.ok(!fs.existsSync(path.join(root, f)), f + ' остался в корне');
-  // ключи приложений — в корне: старый whoop_app.json не тронут, fatsecret_app.json — из consumer-полей
+  // ключи приложений в папке данных SEL не нужны (они в проекте, desktop/keys.js): старый whoop_app.json не тронут,
+  // новых копий секретов перенос не делает
   assert.deepStrictEqual(json(root, 'secrets', 'whoop_app.json'), {client_id: 'app', client_secret: 'appsec'});
-  assert.deepStrictEqual(json(root, 'secrets', 'fatsecret_app.json'), {consumer_key: 'ck', consumer_secret: 'cs'});
+  assert.ok(!fs.existsSync(path.join(root, 'secrets', 'fatsecret_app.json')));
   assert.strictEqual(read(root, 'logs', 'l.txt'), 'log');
   assert.strictEqual(read(root, '.DS_Store'), 'ds');
   assert.deepStrictEqual(pr.list(root), [{id, name: 'Александр', created: T, migrating: false}]);
 });
 
-test('migrate: whoop app keys from whoop.json when whoop_app.json is missing', () => {
+test('migrate: no copies of app keys are made in the data folder', () => {
   const root = oldFolder();
   fs.rmSync(path.join(root, 'secrets', 'whoop_app.json'));
   pr.migrate(root, 'А', T);
-  assert.deepStrictEqual(json(root, 'secrets', 'whoop_app.json'), {client_id: 'wi', client_secret: 'ws'});
+  assert.ok(!fs.existsSync(path.join(root, 'secrets', 'whoop_app.json')));
 });
 
 test('interrupted migration is finished by resume', () => {

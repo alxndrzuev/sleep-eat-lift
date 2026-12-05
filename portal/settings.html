@@ -354,7 +354,7 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
     return `<table class="hist"><thead><tr><th>С даты</th>${cols.map(c => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>` +
       sorted.map(r => `<tr class="${r[key] === nowKey ? 'now' : ''}"><td>${fmt(r[key])}${r[key] === nowKey ? ' · сейчас' : ''}</td>` +
         cols.map(c => `<td>${nf(r[c[0]])}</td>`).join('') +
-        `<td><button class="linkbtn" data-kind="${kind}" data-date="${r[key]}">удалить</button></td></tr>`).join('') + '</tbody></table>';
+        `<td><button class="linkbtn" data-kind="${kind}" data-date="${esc(r[key])}">удалить</button></td></tr>`).join('') + '</tbody></table>';
   }
   // targets.csv — по группам: строка попадает в группу, только если там цель задана и сменилась (сохранение переносит
   // в новую строку прежние значения других групп — их не показываем); удаление чистит только эту группу

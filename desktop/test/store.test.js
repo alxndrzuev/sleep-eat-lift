@@ -206,3 +206,9 @@ test('empty (zero-byte) CSV reads as no rows; upsert writes the header back', ()
   store.upsert(dir, 'body.csv', {'2026-11-20': {weight_kg: 80}});
   assert.strictEqual(fs.readFileSync(path.join(dir, 'body.csv'), 'utf8'), 'date,weight_kg,note,fat_pct,impedance\n2026-11-20,80,,,\n');
 });
+
+test('header error does not carry a data row into the message (it goes to the log)', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'body.csv'), '2026-11-01,80.5,утро\n');
+  assert.throws(() => store.read(dir, 'body.csv'), e => !e.message.includes('80.5') && /не названия колонок/.test(e.message));
+});

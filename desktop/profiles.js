@@ -125,9 +125,7 @@ async function remove(root, id, trash) {
 const CSV = Object.keys(store.SCHEMA.schema);
 /** Что приложение знает и переносит в профиль; всё остальное в корне не трогает. */
 const KNOWN = [...CSV, 'sync.json', 'photos', 'docs', 'README.md', path.join('secrets', 'fatsecret.json'), path.join('secrets', 'whoop.json')];
-const APP_FIELDS = {fatsecret: ['consumer_key', 'consumer_secret'], whoop: ['client_id', 'client_secret', 'redirect_uri']};
 
-const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return null; } };
 
 /** Строк в CSV корня (без заголовка); испорченный — по числу непустых строк. */
 function rowsIn(f) {
@@ -140,22 +138,8 @@ function needsMigration(root) {
   return CSV.some(f => fs.existsSync(path.join(root, f))) && list(root).length === 0;
 }
 
-/** Ключи приложений из старых файлов с токенами → корневой secrets/<name>_app.json (если его ещё нет). */
-function splitAppKeys(root) {
-  for (const [name, fields] of Object.entries(APP_FIELDS)) {
-    const out = path.join(root, 'secrets', `${name}_app.json`), src = readJson(path.join(root, 'secrets', `${name}.json`));
-    if (fs.existsSync(out) || !src) continue;
-    const k = {};
-    for (const f of fields) if (typeof src[f] === 'string' && src[f].trim()) k[f] = src[f];
-    if (!k[fields[0]] || !k[fields[1]]) continue;
-    fs.writeFileSync(out + '.tmp', JSON.stringify(k, null, 2) + '\n');
-    fs.renameSync(out + '.tmp', out);
-  }
-}
-
 /** Переместить знакомое из корня в папку профиля (rename); нет источника или цель уже есть — пропуск. */
 function moveKnown(root, d) {
-  splitAppKeys(root);
   for (const rel of KNOWN) {
     const from = path.join(root, rel), to = path.join(d, rel);
     if (!fs.existsSync(from) || fs.existsSync(to)) continue;

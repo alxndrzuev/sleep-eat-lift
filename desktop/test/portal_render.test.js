@@ -284,8 +284,9 @@ test('owner data folder: workout goal, plan, all menu items', {skip}, t => {
   const dir = profileDir();
   if (!dir || !fs.existsSync(path.join(dir, 'targets.csv'))) return t.skip('нет папки данных');
   const base = site(dir);                                            // настоящие данные — только читаем
-  const dom = render(base, 'dashboard.html');
-  fs.rmSync(base, {recursive: true, force: true});
+  let dom;
+  try { dom = render(base, 'dashboard.html'); }
+  finally { fs.rmSync(base, {recursive: true, force: true}); }      // копия данных не остаётся, даже если отрисовка упала
   const now = store.read(dir, 'targets.csv').filter(r => r.start <= '2026-11-21').pop() || {};
   if (now.strength_wk) has(dom, `/ ${Number(now.strength_wk) * 4}`);
   if (store.read(dir, 'whoop_daily.csv').length) has(dom, 'href="training.html"');   // текущим может быть пустой профиль

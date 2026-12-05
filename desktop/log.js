@@ -16,17 +16,19 @@ const dir = dataDir => path.join(path.dirname(dataDir), 'logs');
 
 // ключи OAuth и сервисов: в адресах и формах (name=value), в JSON ("name":"value"), заголовок Authorization
 const SECRET = 'oauth_token|oauth_verifier|oauth_signature|oauth_token_secret|oauth_consumer_key|access_token|refresh_token|' +
-  'id_token|client_secret|client_id|consumer_secret|code|state|secret|password|token';
+  'id_token|client_secret|client_id|consumer_secret|consumer_key|access_secret|code|state|secret|password|token';
 const RE_PAIR = new RegExp(`\\b(${SECRET})=[^&\\s"',;)]+`, 'gi');
 const RE_JSON = new RegExp(`"(${SECRET})"\\s*:\\s*"[^"]*"`, 'gi');
 const RE_BEARER = /\b(Bearer|OAuth)\s+[^\s"',]+/g;
 /** Вырезать ключи доступа из текста. */
 const redact = s => String(s).replace(RE_PAIR, '$1=…').replace(RE_JSON, '"$1":"…"').replace(RE_BEARER, '$1 …');
 
+/** Значение поля для строки журнала. Строки чистятся (redact) до JSON.stringify: после него кавычки внутри строки
+ *  экранированы, и "access_token":"…" из тела ответа сервиса уже не узнать. */
 function value(v) {
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
-  if (typeof v === 'string') return /^[^\s"=]+$/.test(v) ? v : JSON.stringify(v);
-  try { return JSON.stringify(v); } catch (e) { return String(v); }
+  if (typeof v === 'string') { v = redact(v); return /^[^\s"=]+$/.test(v) ? v : JSON.stringify(v); }
+  try { return JSON.stringify(v, (k, x) => (typeof x === 'string' ? redact(x) : x)); } catch (e) { return redact(String(v)); }
 }
 
 /** Одна строка журнала: время, уровень, событие, текст ошибки, поля name=value. */

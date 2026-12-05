@@ -356,8 +356,8 @@ function alask(Q,q){
   const night=ev=>`${fmtW(P(ev))}, ${fmtD(P(ev))} → ${fmtW(addD(P(ev),1))}`;
   const lvBtns=(guess)=>['мало','умеренно','много'].map(l=>`<button class="lv${l===guess?' guess':''}" data-v="${l}">${l[0].toUpperCase()+l.slice(1)}</button>`).join('');
   const ask = Q.length ? `<h3>Был ли алкоголь накануне? <span class="muted" style="font-weight:400">· ${Q.length} ${plural(Q.length,'ночь','ночи','ночей')}</span></h3>`+
-    Q.map(ev=>{ const a=q[ev], g=lvOf(a.strength); return `<div class="row" data-m="${a.date}"><div class="when">ночь ${night(ev)}</div>
-      <div class="why">утром HRV ${a.hrv_dev_pct}% и пульс +${a.rhr_dev} к норме${g?` · по сигналу похоже на «${g}»`:''}${a.kind==='болезнь?'?' · несколько дней подряд — может быть и болезнь':''}</div>
+    Q.map(ev=>{ const a=q[ev], g=lvOf(a.strength); return `<div class="row" data-m="${esc(a.date)}"><div class="when">ночь ${night(ev)}</div>
+      <div class="why">утром HRV ${esc(a.hrv_dev_pct)}% и пульс +${esc(a.rhr_dev)} к норме${g?` · по сигналу похоже на «${esc(g)}»`:''}${a.kind==='болезнь?'?' · несколько дней подряд — может быть и болезнь':''}</div>
       <div class="btns">${lvBtns(g)}<button class="no" data-v="нет">Не было</button></div></div>`; }).join('') : '';
   const today=iso(new Date()), yest=iso(addD(new Date(),-1));
   const LVS=['мало','умеренно','много'], tagBg=l=>LV[l]?`background:color-mix(in srgb, var(--critical) ${Math.round(LV[l]*100)}%, transparent)`:'';
@@ -413,7 +413,7 @@ function alcal(yes,q){
   calTips(el, ds=>{
     const d=P(ds), a=q[ds], r=WD[iso(addD(d,1))];
     let h=`<div class="t">Вечер: ${fmtW(d)}, ${fmtDY(d)}</div>`;
-    if(ds in yes) h+=`<b>● алкоголь${ALC.lvl[ds]?' · '+ALC.lvl[ds]:''}</b>${yes[ds]?` <span class="muted">— ${yes[ds].length>60?yes[ds].slice(0,60)+'…':yes[ds]}</span>`:''}`;
+    if(ds in yes) h+=`<b>● алкоголь${ALC.lvl[ds]?' · '+esc(ALC.lvl[ds]):''}</b>${yes[ds]?` <span class="muted">— ${esc(yes[ds].length>60?yes[ds].slice(0,60)+'…':yes[ds])}</span>`:''}`;
     else if(a) h+=`<b>? под вопросом</b> — похоже на ${a.kind==='болезнь?'?'болезнь':'алкоголь'}<br><span class="muted">утром HRV ${a.hrv_dev_pct}%, пульс +${a.rhr_dev} к норме</span>`;
     else h+='<span class="muted">без алкоголя</span>';
     if(r&&r.recovery!=null) h+=`<br>Recovery утром: <b>${r.recovery}%</b>`;

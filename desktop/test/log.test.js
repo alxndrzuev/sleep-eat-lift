@@ -74,3 +74,10 @@ test('the log never breaks the app: unwritable folder, a day too long', () => {
   assert.ok(text.length < 500, text.length);
   assert.match(text, /журнал за день слишком большой/);
 });
+
+test('secrets inside string fields are cut before JSON quoting (service error bodies); access_secret too', () => {
+  const s = logLib.format(new Date(2026, 0, 1), 'warn', 'ошибка', {error: '{"access_token":"tok-123456","x":1} access_secret=sec-987'});
+  assert.ok(!s.includes('tok-123456') && !s.includes('sec-987'), s);
+  const o = logLib.format(new Date(2026, 0, 1), 'warn', 'ошибка', {body: {nested: '{"refresh_token":"rt-555"}', access_secret: 'a-1'}});
+  assert.ok(!o.includes('rt-555'), o);
+});

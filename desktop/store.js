@@ -64,7 +64,10 @@ function read(dir, name) {
   // новые колонки добавляются только в конец: старый файл без них читается (пустыми), при записи они появятся;
   // убранные из схемы (schema.json → dropped) в старом файле пропускаются и исчезают при записи
   const kept = head.filter(c => !dropped.includes(c));
-  if (cols && kept.join(',') !== cols.slice(0, kept.length).join(',')) throw new Error(`${name}: заголовок «${head}», ожидался «${cols}»`);
+  // в тексте ошибки (он уходит в журнал) — заголовок, только если он похож на заголовок: без заголовка первой строкой
+  // стоят данные человека
+  if (cols && kept.join(',') !== cols.slice(0, kept.length).join(','))
+    throw new Error(`${name}: заголовок ${head.every(c => /^[\p{L}_][\p{L}\p{N}_ ]*$/u.test(c)) ? `«${head}»` : 'не тот (первая строка — не названия колонок)'}, ожидался «${cols}»`);
   const all = cols || head;
   return rows.filter(r => r.length > 1 || r[0] !== '').map(r => Object.fromEntries(all.map(c => [c, r[head.indexOf(c)] ?? ''])));
 }
@@ -73,9 +76,18 @@ function write(dir, name, rows) {
   const cols = SCHEMA.schema[name], k = sortOf(name);
   const sorted = rows.slice().sort((a, b) => ((a[k] || '') < (b[k] || '') ? -1 : (a[k] || '') > (b[k] || '') ? 1 : 0));
   const lines = [cols.join(',')].concat(sorted.map(r => cols.map(c => quote(r[c] == null ? '' : String(r[c]))).join(',')));
-  const f = path.join(dir, name);
-  fs.writeFileSync(f + '.tmp', lines.join('\n') + '\n');
-  fs.renameSync(f + '.tmp', f);
+  atomicWrite(path.join(dir, name), lines.join('\n') + '\n');
+}
+
+/** Записать файл целиком: во временный рядом (новый, свой у процесса — не по чужой ссылке и не поверх записи
+ *  scripts/csv.js), потом переименовать. */
+function atomicWrite(f, data, opts = {}) {
+  const tmp = `${f}.${process.pid}.tmp`;
+  fs.rmSync(tmp, {force: true});                     // ссылка с таким именем — удаляется сама ссылка, не её цель
+  try {
+    fs.writeFileSync(tmp, data, Object.assign({flag: 'wx'}, opts));
+    fs.renameSync(tmp, f);
+  } catch (e) { fs.rmSync(tmp, {force: true}); throw e; }
 }
 
 /** Число для CSV, как lib.fmt_num: до 0,01, без лишних нулей (72.0 → "72", 72.50 → "72.5"). */
@@ -186,4 +198,4 @@ function writeReadme(dir) {
   fs.renameSync(f + '.tmp', f);
 }
 
-module.exports = {dataDir, init, read, write, upsert, remove, load, raw, dataJs, writeReadme, modules, fmtNum, readJson, readSync, saveSync, SCHEMA};
+module.exports = {dataDir, init, read, write, upsert, remove, load, raw, dataJs, writeReadme, modules, fmtNum, readJson, readSync, saveSync, SCHEMA, atomicWrite};

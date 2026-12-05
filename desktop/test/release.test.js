@@ -21,8 +21,8 @@ function repo() {
   fs.writeFileSync(path.join(d, 'CHANGELOG.md'), MD);
   const git = (...a) => execFileSync('git', a, {cwd: d, env: ENV, encoding: 'utf8'}).trim();
   git('init', '-q'); git('add', '.'); git('commit', '-qm', 'init');
-  return {d, git, run: (v, tests = 'node -e ""') => spawnSync(process.execPath, [SCRIPT, v], {cwd: d, encoding: 'utf8',
-    env: Object.assign({HEALTH_RELEASE_DIR: d, HEALTH_TODAY: '2026-11-25', HEALTH_RELEASE_TEST: tests}, ENV)})};
+  return {d, git, run: (v, tests = 'node -e ""', check = 'node -e ""') => spawnSync(process.execPath, [SCRIPT, v], {cwd: d, encoding: 'utf8',
+    env: Object.assign({HEALTH_RELEASE_DIR: d, HEALTH_TODAY: '2026-11-25', HEALTH_RELEASE_TEST: tests, HEALTH_RELEASE_CHECK: check}, ENV)})};
 }
 
 test('release 1.0.0: notes dated, versions bumped, commit and tag', () => {
@@ -82,4 +82,14 @@ test('entry: dated release with notes, or null', () => {
   assert.strictEqual(cl.entry(MD, '1.0.0'), null);
   assert.strictEqual(cl.entry('## [2.0.0]\n\n### Новое\n- А\n', '2.0.0'), null);          // без даты — не выпущена
   assert.strictEqual(cl.entry('## [2.0.0] — 2026-01-01\n', '2.0.0'), null);               // без пунктов
+});
+
+test('release refused when the privacy check fails — no commit, no tag, files untouched', () => {
+  const {d, git, run} = repo();
+  const r = run('1.0.0', undefined, 'node -e "process.exit(1)"');
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /Проверка приватности не прошла/);
+  assert.strictEqual(git('log', '-1', '--format=%s'), 'init');
+  assert.strictEqual(git('tag'), '');
+  assert.strictEqual(git('status', '--porcelain'), '');
 });

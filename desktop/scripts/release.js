@@ -2,7 +2,8 @@
 // версия в package.json и package-lock.json, коммит «Выпуск X.Y.Z» (только эти три файла) и тег vX.Y.Z в локальном git
 // (никуда не пушим). Потом — npm run app:mac и dist:win (→ dist/X.Y.Z/). Выпуск — только из чистого репозитория (всё
 // закоммичено, новых файлов нет) и после npm test: версия = закоммиченный и проверенный код.
-// HEALTH_RELEASE_DIR / HEALTH_TODAY / HEALTH_RELEASE_TEST — другая папка, дата и команда тестов (тесты самого скрипта).
+// HEALTH_RELEASE_DIR / HEALTH_TODAY / HEALTH_RELEASE_TEST / HEALTH_RELEASE_CHECK — другая папка, дата, команда тестов и
+// проверки приватности (тесты самого скрипта).
 const fs = require('node:fs');
 const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
@@ -36,6 +37,9 @@ if (dirty) fail(`В репозитории незакоммиченные изм
 console.log('Тесты перед выпуском…');
 const t = spawnSync(process.env.HEALTH_RELEASE_TEST || 'npm test', {cwd: HERE, shell: true, stdio: 'inherit'});
 if (t.status !== 0) fail('Тесты не прошли — выпуск отменён');
+const pc = spawnSync(process.env.HEALTH_RELEASE_CHECK || `"${process.execPath}" "${path.join(__dirname, '..', '..', 'scripts', 'public_check.js')}"`,
+                    {cwd: HERE, shell: true, stdio: 'inherit'});
+if (pc.status !== 0) fail('Проверка приватности не прошла (scripts/public_check.js) — выпуск отменён');
 
 fs.writeFileSync(path.join(HERE, 'CHANGELOG.md'), md);
 pkg.version = v;

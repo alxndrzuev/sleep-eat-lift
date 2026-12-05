@@ -25,7 +25,8 @@ function fixture() {
 
 test('finds each kind of personal data', () => {
   const check = fixture();
-  assert.deepStrictEqual(check('x 2026-11-10,75.5,80.0,,FatSecret утро y'), ['строка body.csv']);
+  assert.deepStrictEqual(check('x 2026-11-10,75.5,80.0,,FatSecret утро y'), ['строка body.csv', 'вес из body.csv']);
+  assert.deepStrictEqual(check('вес 2026-11-10,75.5 — короткая строка'), ['вес из body.csv']);
   assert.deepStrictEqual(check('id 7a8e6852-0000-0000-0000-27513f5103cb'), ['id тренировки Whoop']);
   assert.deepStrictEqual(check('{"t": "rt-SECRET-123456"}'), ['значение из secrets/whoop.json']);
   assert.deepStrictEqual(check('id 10000000001'), ['id записи дневника']);
@@ -52,7 +53,7 @@ test('leaks: values from every profile of the data folder are looked for', () =>
   store.upsert(b.dir, 'body.csv', {'2026-11-21': {weight_kg: 70, note: 'секретная заметка Бориса'}});
   fs.writeFileSync(path.join(repo, 'x.md'), 'тут 2026-11-21,70,секретная заметка Бориса');
   const found = pc.leaks(repo, ['x.md'], csvAll(root));
-  assert.deepStrictEqual(found.map(f => f[0]), ['x.md']);
+  assert.deepStrictEqual([...new Set(found.map(f => f[0]))], ['x.md']);
 });
 
 test('data folder with personal data only inside profiles counts (2.0: the root has no secrets/ or CSV)', () => {
@@ -72,6 +73,7 @@ test('app keys from secrets/ of the repo are looked for; files from folders only
   fs.writeFileSync(path.join(repo, 'y.js'), 'location = "https://health.local/whoop";');
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-keys-data-'));
   assert.deepStrictEqual(pc.leaks(repo, ['x.js', 'y.js'], [empty]), [['x.js', 'значение из secrets/whoop_app.json репозитория']]);
+  assert.deepStrictEqual(pc.privateTracked(['CLAUDE.local.md', 'docs/CLAUDE.local.md']), ['CLAUDE.local.md']);
   assert.deepStrictEqual(pc.privateTracked(['secrets/whoop_app.json', 'photo-bench-own/baseline.json', 'photo-bench/x.json', 'desktop/keys.js']),
     ['secrets/whoop_app.json', 'photo-bench-own/baseline.json']);
 });

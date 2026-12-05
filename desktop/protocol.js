@@ -14,6 +14,8 @@ function inside(base, p) {
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
+const PHOTO_EXT = /\.(jpe?g|png|webp|gif|hei[cf])$/i;
+
 /** URL → путь файла или null. */
 function resolve(url, portalDir, dataDir) {
   let u;
@@ -24,7 +26,11 @@ function resolve(url, portalDir, dataDir) {
   if (parts.some(s => s === '..' || s === '.' || s.includes('/') || s.includes('\\') || s.includes('\0'))) return null;
   let base, rest;
   if (parts[0] === 'portal' && parts.length > 1) { base = portalDir; rest = parts.slice(1); }
-  else if (parts[0] === 'data' && parts[1] === 'photos' && parts.length > 2) { base = path.join(dataDir, 'photos'); rest = parts.slice(2); }
+  else if (parts[0] === 'data' && parts[1] === 'photos' && parts.length > 2) {
+    base = path.join(dataDir, 'photos'); rest = parts.slice(2);
+    // из папки фото — только картинки и индекс photos.js: HTML или скрипт, подложенный в данные, страницей SEL не станет
+    if (!(rest.join('/') === 'photos.js' || PHOTO_EXT.test(rest[rest.length - 1]))) return null;
+  }
   else return null;
   if (rest.some(s => s === '')) return null;
   const p = path.join(base, ...rest);
