@@ -28,7 +28,7 @@
 - **Индекс без зон** (до пересборки, старые `kp` без `j`): страница работает как сейчас, показывает плашку «пересоберите», зоны недоступны — тест в задаче 6.
 - **Зона обрезана** (локоть вне кадра, голова срезана у плеч): замера нет (`why: "обрезано"`), вырезка не пишется, ничего не падает — тест в задаче 3 и 5.
 - **Слабый контраст** (светлая кожа на светлой стене): точки края `ok:false`, замер `why: "край"` вместо неверной цифры — тест в задаче 2/3.
-- **Рост не введён или введён не так** («18,4», «1840», пусто): без роста — проценты к первой серии; неверный — ошибка у поля, ничего не пишется — тест в задаче 4 и 6.
+- **Рост не введён или введён не так** («17,5», «1750», пусто): без роста — проценты к первой серии; неверный — ошибка у поля, ничего не пишется — тест в задаче 4 и 6.
 - **Мало серий / у A или B нет замера**: <5 серий — полоса «оценка грубая»; нет замера у A или B — «нет замера», без NaN — тест в задаче 4 и 6.
 
 ---
@@ -140,7 +140,7 @@ ok = g_пик ≥ CONTRAST_MIN (12 единиц RGB на px) и пик не на
 - Produces: `fmtChange(a, b, sigma, heightCm) → {text, within}` — с ростом: `"47,1 → 47,6 см (+5 мм) · шум ±3 мм"`; без роста: `"+1,1 % к A · шум ±0,6 %"`; `within = |b − a| < 2·sigma` → в тексте «в пределах погрешности»; `a` или `b` null → `{text: "нет замера", within: null}`.
 - Produces: `chartSvg(points: [{date, v}], {sigma, trend, rough, a, b, width, height, fmt}) → string` — SVG: точки, линия тренда, полоса ±2σ вокруг тренда, отметки A и B (`var(--a)`, `var(--b)` — цвета точек A/B страницы); подпись «оценка грубая» при `rough`. Значения — числа, текста из данных нет.
 
-- [ ] **Step 1: Тесты**: `series: v in template px via sfit, falls back to s, arm = mean of both`; `series: photos without zones skipped`; `noise: known jitter around a line → sigma ≈ its MAD`; `noise: < 5 values → rough, sigma = floor`; `parseHeight: "175,5" → 175.5; "1840", "18,4", "" → error`; `fmtChange: mm with height, % without, within noise → «в пределах погрешности», null → «нет замера»`; `chartSvg: band, trend, A and B marks, no NaN in the markup`.
+- [ ] **Step 1: Тесты**: `series: v in template px via sfit, falls back to s, arm = mean of both`; `series: photos without zones skipped`; `noise: known jitter around a line → sigma ≈ its MAD`; `noise: < 5 values → rough, sigma = floor`; `parseHeight: "175,5" → 175.5; "1750", "17,5", "" → error`; `fmtChange: mm with height, % without, within noise → «в пределах погрешности», null → «нет замера»`; `chartSvg: band, trend, A and B marks, no NaN in the markup`.
 - [ ] **Step 2:** → FAIL. **Step 3:** Реализовать. **Step 4:** → PASS; `npm test`.
 - [ ] **Step 5:** Коммит «Фото, зоны: ряды замеров, шум, график».
 

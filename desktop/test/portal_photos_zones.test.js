@@ -778,12 +778,12 @@ test('noise: trend is a window-3 median, edges window 2', () => {
   assert.deepStrictEqual(nz([1, 9, 2, 3, 4], 1).trend, [5, 2, 3, 3, 3.5]);
 });
 
-test('parseHeight: "175,5" → 175.5; "1840", "18,4", "" → error', () => {
+test('parseHeight: "175,5" → 175.5; "1750", "17,5", "" → error', () => {
   const p = v => js(`PhotosZones.parseHeight(${JSON.stringify(v)})`);
   assert.strictEqual(p('175'), 175);
   assert.strictEqual(p('175,5'), 175.5);
   assert.strictEqual(p(' 175.5 '), 175.5);
-  for (const bad of ['1840', '18,4', '', 'abc', null]) assert.throws(() => p(bad), /Рост: число от 100 до 250 см/);
+  for (const bad of ['1750', '17,5', '', 'abc', null]) assert.throws(() => p(bad), /Рост: число от 100 до 250 см/);
 });
 
 const fc = (a, b, s, h) => js(`PhotosZones.fmtChange(${a}, ${b}, ${s}, ${h})`);
