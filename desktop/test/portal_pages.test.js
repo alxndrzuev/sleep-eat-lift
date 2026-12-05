@@ -152,3 +152,21 @@ test('FatSecret of another person: link and its code on «Настройки», 
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
   for (const ch of ["ipc('health:fsLink'", "ipc('health:fsLinkCancel'", 'fatsecretLink: fsLinkStatus()']) assert.ok(main.includes(ch), ch);
 });
+
+test('«Весы» on «Настройки»: Mac only, tester without writing, texts not as markup', () => {
+  const s = source('settings.html');
+  assert.ok(s.includes('<div class="card" id="scale" hidden>'), 'карточка скрыта, пока приложение не скажет, что это Mac');
+  assert.ok(s.includes("$('#scale').hidden = !x.available"));
+  assert.ok(s.includes('if (H.scale) {'), 'без моста весов (iPhone, браузер) — карточки нет');
+  for (const call of ['H.scale()', 'H.scaleSave(', 'H.scaleTest(', 'H.onScale(', 'H.onScalePacket(']) assert.ok(s.includes(call), call);
+  assert.ok(s.includes("$('#scElseText').textContent"), 'имя профиля — текстом');
+  assert.ok(s.includes('Проверка ничего не записывает'));
+  const pre = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
+  for (const ch of ["'health:scale'", "'health:scaleSave'", "'health:scaleTest'", "'health:scalePacket'"]) assert.ok(pre.includes(ch), ch);
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  for (const ch of ["ipc('health:scale'", "ipc('health:scaleSave'", "ipc('health:scaleTest'"]) assert.ok(main.includes(ch), ch);
+  assert.ok(main.includes("process.platform !== 'darwin'"), 'слушатель — только на Mac');
+  const pkg = require('../package.json');
+  assert.deepStrictEqual(pkg.build.mac.extraResources, [{from: 'native/build/selscale', to: 'selscale'}]);
+  assert.ok(pkg.build.mac.extendInfo.NSBluetoothAlwaysUsageDescription);
+});

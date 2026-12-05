@@ -25,3 +25,6 @@ if (wk.client_id && wk.client_secret) {
   fs.writeFileSync(path.join(HERE, 'whoop_app.json'), JSON.stringify(k), {mode: 0o600});
   console.log('Ключи: FatSecret, Whoop');
 } else console.log('Ключи: FatSecret (Whoop — не заполнен data/secrets/whoop_app.json, сборка без Whoop)');
+
+// слушатель весов (только Mac) — в Contents/Resources/selscale (package.json → build.mac.extraResources)
+require('./build_scale').build();

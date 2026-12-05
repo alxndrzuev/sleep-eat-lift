@@ -79,6 +79,8 @@ dist/                    ← собранные приложения (не в gi
 - Код: `main.js` (окно, протокол app://h/, IPC), `profiles.js` (профили, перенос 1.x), `root_readme.md` (README корня), `protocol.js` (что отдаёт app://h/ + CSP: страницы ничего не грузят и не шлют наружу), `store.js` (чтение и запись CSV), `fatsecret.js`, `whoop.js`, `alcohol.js`, `updater.js`,
   `settings.js`, `photosfs.js`, `secrets.js` (токены дописываются, ключи приложений не трогаются), `keys.js`, `datadir.js`, `preload.js`,
   `changelog.js` (разбор CHANGELOG.md, версии, выпуск), `whatsnew.js` (что показать после обновления), `log.js` (журнал работы),
+  `scale.js` (весы Xiaomi: разбор пакетов, жир, запись в body.csv), `scalectl.js` + `native/selscale.swift` (слушатель Bluetooth,
+  только Mac; собирает `scripts/build_scale.js` из prepare.js; настройки весов — config.json → scale; дизайн — specs/2026-12-05-scale-design.md),
   `data_readme.md` (README папки данных — описание файлов для LLM; меняется схема — правим и его)
 - Node.js для сборки и тестов — 26+ (`engines` в package.json; проверено на 26.13)
 - Тесты: `cd desktop && npm test` — приложение, страницы portal/ (их скрипты выполняются в Node: test/_portal.js),
