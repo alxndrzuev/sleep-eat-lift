@@ -23,7 +23,7 @@ test('init creates folders and CSV headers once', () => {
   const {dir} = tmpDocs();
   const created = store.init(dir);
   assert.ok(created.includes('body.csv'));
-  assert.strictEqual(fs.readFileSync(path.join(dir, 'body.csv'), 'utf8'), 'date,weight_kg,note\n');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'body.csv'), 'utf8'), 'date,weight_kg,note,fat_pct,impedance\n');
   assert.ok(created.includes('plans.csv'));
   for (const gone of ['checkins.csv', 'labs.csv', 'photo_notes.csv', 'workout_labels.csv']) assert.ok(!fs.existsSync(path.join(dir, gone)), gone);
   for (const sub of ['secrets', 'photos']) assert.ok(fs.statSync(path.join(dir, sub)).isDirectory());
@@ -40,7 +40,7 @@ test('upsert: null does not overwrite, numbers trimmed, sorted, LF', () => {
   const raw = fs.readFileSync(path.join(dir, 'body.csv'), 'utf8');
   assert.ok(!raw.includes('\r'));
   assert.deepStrictEqual(raw.trim().split('\n'), [
-    'date,weight_kg,note', '2026-01-01,70.5,x', '2026-01-02,71,', '2026-01-03,72.25,']);
+    'date,weight_kg,note,fat_pct,impedance', '2026-01-01,70.5,x,,', '2026-01-02,71,,,', '2026-01-03,72.25,,,']);
 });
 
 test('csv quoting of commas and quotes', () => {
@@ -133,9 +133,9 @@ test('old body.csv with waist columns is read; write drops them', () => {
   const {dir} = tmpDocs();
   store.init(dir);
   fs.writeFileSync(path.join(dir, 'body.csv'), 'date,weight_kg,waist_cm,bodyfat_pct,note\n2026-01-01,70,80,,x\n');
-  assert.deepStrictEqual(store.read(dir, 'body.csv'), [{date: '2026-01-01', weight_kg: '70', note: 'x'}]);
+  assert.deepStrictEqual(store.read(dir, 'body.csv'), [{date: '2026-01-01', weight_kg: '70', note: 'x', fat_pct: '', impedance: ''}]);
   store.upsert(dir, 'body.csv', {'2026-01-02': {weight_kg: 71}});
-  assert.strictEqual(fs.readFileSync(path.join(dir, 'body.csv'), 'utf8'), 'date,weight_kg,note\n2026-01-01,70,x\n2026-01-02,71,\n');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'body.csv'), 'utf8'), 'date,weight_kg,note,fat_pct,impedance\n2026-01-01,70,x,,\n2026-01-02,71,,,\n');
 });
 
 test('plans.csv keeps multiline text with quotes and commas', () => {
@@ -192,7 +192,7 @@ test('broken CSV: the app still opens — table empty, error with file and line 
   assert.deepStrictEqual(r.tables['nutrition_daily.csv'], []);
   assert.deepStrictEqual(r.tables['body.csv'], []);
   assert.strictEqual(r.tables['whoop_daily.csv'].length, 1);
-  assert.deepStrictEqual(r.errors.slice().sort(), ['body.csv: заголовок «дата,вес», ожидался «date,weight_kg,note»',
+  assert.deepStrictEqual(r.errors.slice().sort(), ['body.csv: заголовок «дата,вес», ожидался «date,weight_kg,note,fat_pct,impedance»',
                                                   'nutrition_daily.csv, строка 3: «kcal» = «abc» — не число']);
   assert.doesNotThrow(() => store.dataJs(dir, '2026-11-22'));
   assert.strictEqual(fs.readFileSync(f, 'utf8'), before);
@@ -204,5 +204,5 @@ test('empty (zero-byte) CSV reads as no rows; upsert writes the header back', ()
   fs.writeFileSync(path.join(dir, 'body.csv'), '');
   assert.deepStrictEqual(store.read(dir, 'body.csv'), []);
   store.upsert(dir, 'body.csv', {'2026-11-20': {weight_kg: 80}});
-  assert.strictEqual(fs.readFileSync(path.join(dir, 'body.csv'), 'utf8'), 'date,weight_kg,note\n2026-11-20,80,\n');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'body.csv'), 'utf8'), 'date,weight_kg,note,fat_pct,impedance\n2026-11-20,80,,,\n');
 });

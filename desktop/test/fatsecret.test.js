@@ -64,6 +64,15 @@ test('update writes nutrition and weight', async () => {
     [['2026-10-05', '72.5', 'после отпуска'], ['2026-11-02', '73', 'FatSecret']]);
 });
 
+test('update keeps the weight from the scale', async () => {
+  const dir = tmp();
+  store.upsert(dir, 'body.csv', {'2026-11-02': {weight_kg: 71.8, note: 'Весы', fat_pct: 17.5, impedance: 593}});
+  const fetch = fakeApi({weight: {'2026-11': [['2026-11-02', 73], ['2026-11-03', 72.9]]}});
+  await fs_.update({dir, app: APP, user: USER, months: ['2026-11', '2026-11'], fetch});
+  assert.deepStrictEqual(store.read(dir, 'body.csv').map(b => [b.date, b.weight_kg, b.note]),
+    [['2026-11-02', '71.8', 'Весы'], ['2026-11-03', '72.9', 'FatSecret']]);
+});
+
 test('failed update leaves files byte for byte', async () => {
   const dir = tmp();
   store.upsert(dir, 'nutrition_daily.csv', {'2026-10-01': {kcal: 1900}});

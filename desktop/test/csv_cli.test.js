@@ -58,11 +58,11 @@ test('upsert writes CSV (pages read it directly, no data.js); read shows last ro
   assert.strictEqual(csv.run(['upsert', 'body.csv', '{"2026-11-21": {"weight_kg": 75.40}, "2026-11-22": {"weight_kg": 75.2, "note": "утро"}}'], dir),
     'body.csv: добавлено 2, обновлено 0, всего 2');
   assert.strictEqual(fs.readFileSync(path.join(dir, 'body.csv'), 'utf8'),
-    'date,weight_kg,note\n2026-11-21,75.4,\n2026-11-22,75.2,утро\n');
+    'date,weight_kg,note,fat_pct,impedance\n2026-11-21,75.4,,,\n2026-11-22,75.2,утро,,\n');
   assert.ok(!fs.existsSync(path.join(dir, 'data.js')));
   assert.strictEqual(store.raw(dir, '2026-11-22', []).tables['body.csv'][1].weight_kg, 75.2);
   assert.deepStrictEqual(csv.run(['read', 'body.csv', '1'], dir).split('\n').map(JSON.parse),
-    [{date: '2026-11-22', weight_kg: '75.2', note: 'утро'}]);
+    [{date: '2026-11-22', weight_kg: '75.2', note: 'утро', fat_pct: '', impedance: ''}]);
   assert.strictEqual(csv.run(['remove', 'body.csv', '2026-11-21'], dir), 'body.csv: удалено 1');
   assert.deepStrictEqual(store.raw(dir, '2026-11-22', []).tables['body.csv'].map(r => r.weight_kg), [75.2]);
 });

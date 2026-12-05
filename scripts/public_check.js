@@ -32,7 +32,8 @@ function needles(data) {
   const out = new Map();
   for (const f of list(data, '.csv')) {
     const rows = lines(path.join(data, f)).slice(1);
-    for (const r of rows) if (r.length >= 25) out.set(r, `строка ${f}`);
+    // пустые колонки в конце строки (новые колонки схемы) не мешают узнать строку, скопированную до них
+    for (const r of rows.map(x => x.replace(/,+$/, ''))) if (r.length >= 25) out.set(r, `строка ${f}`);
     if (f === 'whoop_workouts.csv')
       for (const r of rows) { const id = r.split(',')[0]; if (id.length >= 12) out.set(id, 'id тренировки Whoop'); }
     if (f === 'food_entries.csv') {                                     // названия бывают в кавычках с запятыми — читаем как CSV

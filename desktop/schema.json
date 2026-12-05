@@ -12,7 +12,9 @@
   "body.csv": [
    "date",
    "weight_kg",
-   "note"
+   "note",
+   "fat_pct",
+   "impedance"
   ],
   "whoop_daily.csv": [
    "date",
