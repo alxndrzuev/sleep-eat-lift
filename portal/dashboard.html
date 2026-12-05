@@ -146,10 +146,16 @@ function render(){
   if(DATA.weight.length){
   const wIn = DATA.weight.filter(([d])=>P(d)>=from);
   const wv = (wIn.length?wIn:DATA.weight).map(x=>x[1]);
-  el = card('cw','Вес','Утренние взвешивания. Цель — медленно и чисто, без срока', '', DATA.weight.map(([d,v])=>[fmtDY(P(d)), nf(v,1)+' кг']), ['Дата','Вес']);
+  // жир (с весов) — второй линией со шкалой в % справа; пока замеров жира нет — только вес
+  const fat = DATA.fat||[], fatOf = Object.fromEntries(fat), fIn = fat.filter(([d])=>P(d)>=from), fv = (fIn.length?fIn:fat).map(x=>x[1]);
+  el = card('cw','Вес','Утренние взвешивания. Цель — медленно и чисто, без срока'+(fat.length?'. Жир — с весов, шкала справа; смотрите на изменения, не на число':''),
+    fat.length?L.ln(c1,'Вес, кг')+L.ln(c2,'Жир, %'):'',
+    DATA.weight.map(([d,v])=>[fmtDY(P(d)), nf(v,1)+' кг', ...(fat.length?[fatOf[d]!=null?nf(fatOf[d],1)+' %':'']:[])]), fat.length?['Дата','Вес','Жир']:['Дата','Вес']);
   chart(el,{from,to,y:[Math.floor(Math.min(...wv,72)-1), Math.ceil(Math.max(...wv,74)+1)], yfmt:v=>nf(v,0),
-    layers:[{type:'line',data:DATA.weight,color:c1,maxGap:120},{type:'dots',data:DATA.weight,color:c1}],
-    hover:DATA.weight.map(([d,v])=>({t:P(d).getTime(),html:`<div class="t">${fmtDY(P(d))}</div><b>${nf(v,1)} кг</b>`}))});
+    ...(fat.length?{y2:[Math.floor(Math.min(...fv,16)-1), Math.ceil(Math.max(...fv,19)+1)], y2fmt:v=>nf(v,0)+' %'}:{}),
+    layers:[{type:'line',data:DATA.weight,color:c1,maxGap:120},{type:'dots',data:DATA.weight,color:c1},
+      ...(fat.length?[{type:'line',data:fat,color:c2,maxGap:120,axis:'y2'},{type:'dots',data:fat,color:c2,axis:'y2'}]:[])],
+    hover:DATA.weight.map(([d,v])=>({t:P(d).getTime(),html:`<div class="t">${fmtDY(P(d))}</div><b>${nf(v,1)} кг</b>${fatOf[d]!=null?`<br>жир ${nf(fatOf[d],1)} %`:''}`}))});
   }
 
   // calories

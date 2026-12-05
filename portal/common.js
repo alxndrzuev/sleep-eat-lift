@@ -43,11 +43,13 @@ function niceTicks(a,b,n){ const st=Math.pow(10,Math.floor(Math.log10((b-a)/n)))
 function roundTop(x,y,w,h,r){ if(h<=0) return ''; r=Math.max(0,r); return `M${x},${y+h} L${x},${y+r} Q${x},${y} ${x+r},${y} L${x+w-r},${y} Q${x+w},${y} ${x+w},${y+r} L${x+w},${y+h} Z`; }
 function drawChart(el,cfg){
   // cfg: {from,to (мс), y:[min,max], yticks?, yfmt?, H?, hover:[{t,html}], refs?:[{y,label}],
-  //       layers:[{type:'bar'|'line'|'dots'|'stack'|'dstack'|'step'|'hline', data:[[date,val]], color, colorOf?, opacity?, width?(дней), keys?, colors?, maxGap?, dash?, sw?, r?, offset?, y?}]}
-  const W=el.clientWidth||520, H=cfg.H||220, m={l:40,r:12,t:12,b:24};
+  //       layers:[{type:'bar'|'line'|'dots'|'stack'|'dstack'|'step'|'hline', data:[[date,val]], color, colorOf?, opacity?, width?(дней), keys?, colors?, maxGap?, dash?, sw?, r?, offset?, y?, axis?:'y2'}],
+  //       y2?:[min,max], y2fmt? — вторая шкала справа (подписи без сетки) для слоёв с axis:'y2'}
+  const W=el.clientWidth||520, H=cfg.H||220, m={l:40,r:cfg.y2?44:12,t:12,b:24};
   const iw=W-m.l-m.r, ih=H-m.t-m.b;
   const x=t=>m.l+(t-cfg.from)/(cfg.to-cfg.from)*iw;
-  const [y0,y1]=cfg.y; const y=v=>m.t+ih-(v-y0)/(y1-y0)*ih;
+  const [y0,y1]=cfg.y; const y=v=>m.t+ih-(v-y0)/(y1-y0)*ih, yL=y;
+  const y2s=cfg.y2?(v=>m.t+ih-(v-cfg.y2[0])/(cfg.y2[1]-cfg.y2[0])*ih):null;
   let s=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">`;
   (cfg.yticks||niceTicks(y0,y1,4)).forEach(v=>{ s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${m.l-6}" y="${y(v)+4}" text-anchor="end">${(cfg.yfmt||nf)(v)}</text>`; });
   const span=(cfg.to-cfg.from)/DAY;
@@ -58,8 +60,10 @@ function drawChart(el,cfg){
     let d=new Date(cfg.from); d.setDate(1); d.setMonth(d.getMonth()+1); const stepM=span>300?2:1;
     while(d<=cfg.to){ const xx=x(d); s+=`<line x1="${xx}" x2="${xx}" y1="${m.t+ih}" y2="${m.t+ih+4}" stroke="var(--border)"/><text x="${xx}" y="${H-6}" text-anchor="middle">${d.toLocaleDateString('ru-RU',{month:'short'}).replace('.','')}</text>`; d.setMonth(d.getMonth()+stepM); }
   }
+  if(y2s) niceTicks(cfg.y2[0],cfg.y2[1],4).forEach(v=>{ s+=`<text x="${W-m.r+6}" y="${y2s(v)+4}" text-anchor="start">${(cfg.y2fmt||nf)(v)}</text>`; });
   s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${m.t+ih}" y2="${m.t+ih}" stroke="var(--border)"/>`;
   cfg.layers.forEach(L=>{
+    const y=L.axis==='y2'&&y2s?y2s:yL;
     const data=(L.data||[]).filter(([dd])=>{const t=P(dd); return t>=cfg.from&&t<=cfg.to;});
     if(L.type==='bar'){
       const bw=Math.max(1.5,(L.width||1)*DAY/(cfg.to-cfg.from)*iw-2);
