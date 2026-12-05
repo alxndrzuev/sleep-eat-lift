@@ -71,3 +71,13 @@ test('someone else\'s apps by the same names are not removed', {skip: process.pl
   assert.ok(fs.existsSync(path.join(apps, 'SEL.app', 'Contents', 'old.txt')), 'чужое SEL.app не заменено');
   assert.deepStrictEqual(fs.readdirSync(apps).sort(), ['SEL.app', 'Здоровье.app'], 'без временных копий');
 });
+
+test('SEL.app whose Info.plist cannot be read is not replaced', {skip: process.platform !== 'darwin'}, () => {
+  const {dist, apps, run} = dirs();
+  fs.rmSync(path.join(apps, 'SEL.app', 'Contents', 'Info.plist'));
+  zipApp(dist, ARCH, 'new.txt');
+  const r = run();
+  assert.notStrictEqual(r.status, 0);
+  assert.match(r.stderr, /не читается/);
+  assert.ok(fs.existsSync(path.join(apps, 'SEL.app', 'Contents', 'old.txt')));
+});

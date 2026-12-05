@@ -159,7 +159,11 @@ function readCache(dirs) {
 /** Записи кэша только про нынешние снимки (тот же sha и параметры): старые записи заменённых снимков и одноимённые
  *  другого профиля в оценку не идут. */
 function freshFor(o, recs) {
-  const p = params(o).p, by = new Map(jobs(o).map(j => [`${j.source}|${j.id}`, j]));
+  const p = params(o).p, by = new Map();
+  // задания — по всем источникам, что есть в кэше (не только --source и без --limit): eval оценивает весь кэш
+  for (const source of new Set(recs.map(r => r.source)))
+    try { for (const j of jobs(Object.assign({}, o, {source, limit: undefined}))) by.set(`${j.source}|${j.id}`, j); }
+    catch (e) { console.warn(`кэш ${source} не проверить: ${e.message}`); }
   return recs.filter(r => B.cacheFresh(r, by.get(`${r.source}|${r.id}`), p));
 }
 
@@ -196,7 +200,7 @@ function zoneParams() {
 function zones(o) {
   const {photos, index} = ownIndex(o);
   if (!index) throw new Error('В профиле нет фото');
-  const s = B.scalesOf(mine(cacheEntries({}), index)), text = B.zonesText(), p = zoneParams();
+  const s = B.scalesOf(mine(cacheEntries({profile: o.profile}), index)), text = B.zonesText(), p = zoneParams();
   if (o.sheet && !Object.keys(s).length) console.warn('нет кэша поиска своих снимков — листы по масштабу из индекса (node scripts/photos_bench.js detect --source own)');
   const list = B.ownJobs(index, photos).filter(j => Z.zonesFor(j.pose).length && fs.existsSync(j.file)).sort((a, b) => a.id < b.id ? -1 : 1)
     .map(j => { const q = index.photos[j.id]; return Object.assign(j, {date: q.date, s: s[j.id] || q.sfit || q.s || null, key: B.zonesKey({sha: j.sha, pose: j.pose, zonesText: text, params: p})}); });

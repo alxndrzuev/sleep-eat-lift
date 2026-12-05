@@ -25,8 +25,10 @@ const bundleId = app => {
 };
 
 if (!fs.existsSync(ZIP)) fail(`Нет сборки ${ZIP} — сначала npm run dist:mac`);
-const other = fs.existsSync(APP) && bundleId(APP);
-if (other && other !== ID) fail(`${APP} — другое приложение (${other}), не SEL: уберите или переименуйте его сами`);
+if (fs.existsSync(APP)) {                                   // заменяем только SEL: чужое или нечитаемое — не трогаем
+  const other = bundleId(APP);
+  if (other !== ID) fail(`${APP} — ${other ? `другое приложение (${other})` : 'не читается (нет Info.plist)'}, не SEL: уберите или переименуйте его сами`);
+}
 
 if (LAUNCH && running()) {                                   // закрыть старое: вежливо, через 10 с — принудительно
   osa(`tell application id "${ID}" to quit`);

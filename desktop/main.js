@@ -338,7 +338,7 @@ function hideWin() {
   if (!win || win.isDestroyed()) return;
   win.hide();
   if (MAC) app.dock.hide();
-  if (scaleTesting) { scaleTesting = false; syncScale(); }   // проверка весов — только при открытых «Настройках» (pagehide при hide нет)
+  if (scaleTesting) { scaleTesting = false; syncScale(); pushScale(); }   // проверка весов — только при открытых «Настройках» (pagehide при hide нет)
 }
 /** Показать окно поверх других программ (и значок в Dock); было спрятано, а данные старше часа — обновить, как при запуске. */
 function showWin() {

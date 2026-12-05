@@ -171,7 +171,8 @@ function cocoSelect(data) {
     const ank = [15, 16].filter(i => v(i) > 0);
     if (ank.length && !(ank.reduce((s, i) => s + y(i), 0) / ank.length > my(13, 14))) continue;
     // имя и адрес — из скачанной разметки: только обычный снимок val2017 с images.cocodataset.org (путь не выйдет из папки)
-    if (!/^\d{12}\.jpg$/.test(String(im.file_name)) || im.coco_url !== `http://images.cocodataset.org/val2017/${im.file_name}`) continue;
+    if (!Number.isSafeInteger(im.id) || im.id < 0 || im.file_name !== `${String(im.id).padStart(12, '0')}.jpg` ||
+        im.coco_url !== `http://images.cocodataset.org/val2017/${im.file_name}`) continue;
     out.push({id: `coco_${im.id}`, url: im.coco_url, file: im.file_name, box: big[0].bbox, kps: k, truth: cocoTruth(k), w: im.width, h: im.height});
   }
   return out;

@@ -25,6 +25,10 @@ test('rolling: mean of the last n calendar days, one pass; gaps and unsorted inp
   const r = rolling([['2026-01-03', 6], ['2026-01-01', 2], ['2026-01-02', 4], ['2026-01-09', 10]], 3);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(r)), [['2026-01-01', 2], ['2026-01-02', 3], ['2026-01-03', 4], ['2026-01-09', 10]]);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(rolling([], 7))), []);
+  // дату в CSV поправили руками неверно — страница не падает, остальные дни считаются
+  const bad = rolling([['2026-01-01', 2], ['2026-13-01', 8], ['2026-01-02', 4]], 3);
+  assert.strictEqual(bad.length, 3);
+  assert.ok(bad.every(([, v]) => Number.isFinite(v)));
 });
 
 test('weeksBetween: Mondays across the daylight-saving change', () => {

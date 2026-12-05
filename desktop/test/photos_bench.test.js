@@ -151,9 +151,12 @@ test('coco select: one large standing person only', () => {
   const sitting = Object.assign({}, FRONT, {13: [565, 880], 14: [435, 880]});            // колени на высоте таза
   const noKnees = Object.assign({}, FRONT, {13: [0, 0, 0]});
   // разметка скачана без проверки: имя с путём наружу или чужой адрес — не берём
-  const evil = [Object.assign(img(6), {file_name: '../../../.zshrc'}), Object.assign(img(7), {coco_url: 'https://evil.example/x.jpg'})];
+  // id идёт в имя файла кэша: только целое и то же, что в имени снимка
+  const evil = [Object.assign(img(6), {file_name: '../../../.zshrc'}), Object.assign(img(7), {coco_url: 'https://evil.example/x.jpg'}),
+                Object.assign(img(8), {id: '8/../../../x'}), Object.assign(img(9), {id: 10})];
   const data = {images: [img(1), img(2), img(3), img(4), img(5), ...evil], annotations: [
-    ann(1, FRONT), ann(2, FRONT), ann(2, FRONT, 900), ann(3, sitting), ann(4, noKnees), ann(5, FRONT, 800), ann(6, FRONT), ann(7, FRONT)]};
+    ann(1, FRONT), ann(2, FRONT), ann(2, FRONT, 900), ann(3, sitting), ann(4, noKnees), ann(5, FRONT, 800), ann(6, FRONT), ann(7, FRONT),
+    ann('8/../../../x', FRONT), ann(10, FRONT)]};
   const sel = B.cocoSelect(data);
   assert.deepStrictEqual(sel.map(s => s.id), ['coco_1']);
   assert.deepStrictEqual([sel[0].url, sel[0].file, sel[0].truth.pose, sel[0].w, sel[0].h], ['http://images.cocodataset.org/val2017/000000000001.jpg', '000000000001.jpg', 'front', 1000, 2000]);
@@ -273,6 +276,26 @@ test('bench location: public photos and own photos — separate folders in the p
   assert.ok(r.dirs.coco.startsWith(r.pub + path.sep));
   for (const s of ['own', 'extra']) assert.ok(r.dirs[s].startsWith(r.own + path.sep), s);
   assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\/photo-bench\/$/m);
+});
+
+test('eval reads the cache of every source, not only --source (own photos with the default coco)', () => {
+  const root = path.join(__dirname, '..', '..'), t = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sel-bench-'));
+  const prof = path.join(t, 'data', 'profiles', 'p1');
+  fs.mkdirSync(path.join(prof, 'photos'), {recursive: true});
+  fs.writeFileSync(path.join(prof, 'profile.json'), '{"name": "P"}');
+  fs.writeFileSync(path.join(prof, 'photos', 'photos.js'), 'window.PHOTOS_INDEX = ' + JSON.stringify({photos: {
+    a: {original: 'originals/a.jpg', pose: 'front', sha: 's1'}, b: {original: 'originals/b.jpg', pose: 'front', sha: 's2'}}}) + ';\n');
+  const env = Object.assign({}, process.env, {PHOTO_BENCH: path.join(t, 'pub'), PHOTO_BENCH_OWN: path.join(t, 'own'), HEALTH_DATA: prof});
+  const out = require('node:child_process').execFileSync(process.execPath, ['-e', `
+    const fs = require('node:fs'), path = require('node:path'), b = require('./scripts/photos_bench.js'), L = require('./scripts/photos_bench_lib.js');
+    const {p, dirs} = b.params({});
+    fs.mkdirSync(dirs.own, {recursive: true});
+    const put = (id, sha) => fs.writeFileSync(path.join(dirs.own, id + '__full.json'),
+      JSON.stringify({key: L.cacheKey({sha, variant: 'full', params: p}), source: 'own', id, variant: 'full'}));
+    put('a', 's1'); put('b', 'old');                            // b — снимок заменили, запись устарела
+    console.log(JSON.stringify(b.cacheEntries({'no-retry': true}).map(e => e.id)));`], {cwd: root, env, encoding: 'utf8'});
+  assert.deepStrictEqual(JSON.parse(out.trim().split('\n').pop()), ['a']);
+  fs.rmSync(t, {recursive: true, force: true});
 });
 
 // ---------- зоны: повторяемость, шум по сериям, уточнение края (записи без фото) ----------

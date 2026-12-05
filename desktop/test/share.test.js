@@ -100,6 +100,18 @@ test('pdf: PDFs shared more than 10 minutes ago are removed before the new one (
   assert.deepStrictEqual(fs.readdirSync(d).sort(), ['fresh.pdf', 'new.pdf']);
 });
 
+test('pdf on Mac: the shared PDF is removed by a timer after 10 minutes even if nothing else is shared', async () => {
+  const {electron} = fake(), t = tmp(), timers = [];
+  await share.pdf({html: HTML, name: 'a.pdf', win: {}, electron, platform: 'darwin', tmp: t, later: (fn, ms) => { timers.push({fn, ms}); }});
+  assert.strictEqual(timers.length, 1);
+  assert.ok(timers[0].ms > 10 * 60e3 && timers[0].ms < 11 * 60e3);
+  const f = path.join(t, 'SEL-share', 'a.pdf'), old = (Date.now() - 11 * 60e3) / 1000;
+  fs.utimesSync(f, old, old);                                   // таймер сработал — прошло больше 10 минут
+  timers[0].fn();
+  assert.ok(!fs.existsSync(f));
+  share.clean(t); timers[0].fn();                               // папку уже убрали при выходе — не ошибка
+});
+
 test('clean removes SEL-share with its files; missing folder is fine', () => {
   const t = tmp();
   fs.mkdirSync(path.join(t, 'SEL-share'));

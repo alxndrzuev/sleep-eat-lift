@@ -2,7 +2,7 @@
 // без JavaScript, без preload и без сети в PDF; на Mac — системное меню «Поделиться» с этим файлом, на Windows — «Сохранить».
 // SEL сама ничего не отправляет: адресата выбирает человек. Файл для меню — во временной папке SEL-share: PDF старше
 // 10 минут удаляются перед каждым новым, вся папка — при запуске и выходе SEL (сразу нельзя: Почта и AirDrop читают
-// файл уже после выбора). Electron передаёт main.js (тест —
+// файл уже после выбора); каждый PDF ещё и по таймеру через 10 минут. Electron передаёт main.js (тест —
 // test/share.test.js).
 const fs = require('node:fs');
 const os = require('node:os');
@@ -46,7 +46,7 @@ async function print(html, {BrowserWindow, session}) {
 }
 
 /** Отчёт → PDF → «Поделиться» (darwin) или «Сохранить» (остальные). → {ok} | {ok, saved} | {ok, canceled}. */
-async function pdf({html, name, win, electron, platform = process.platform, tmp, docs = os.homedir()}) {
+async function pdf({html, name, win, electron, platform = process.platform, tmp, docs = os.homedir(), later = setTimeout}) {
   if (typeof html !== 'string' || !html.startsWith('<!DOCTYPE html>') || Buffer.byteLength(html) > MAX) throw new Error('Отчёт не собран');
   const file = safeName(name);
   const bytes = await print(html, electron);
@@ -55,6 +55,9 @@ async function pdf({html, name, win, electron, platform = process.platform, tmp,
     prune(tmp);
     const f = path.join(dir(tmp), file);
     fs.writeFileSync(f, bytes);
+    // через KEEP — удалить и этот: SEL в трее может не выходить днями, а нового «Поделиться» может не быть
+    const t = later(() => { try { prune(tmp); } catch { /* папки уже нет */ } }, KEEP + 1000);
+    if (t && t.unref) t.unref();
     new electron.ShareMenu({filePaths: [f]}).popup({browserWindow: win});
     return {ok: true};
   }

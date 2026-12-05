@@ -130,7 +130,10 @@ function main() {
     // патчи слияний — до песочницы (см. prompt); не получился — ревью не выполнено
     const merges = {};
     for (const h of shas) {
-      if (execFileSync('git', ['rev-list', '--parents', '-n', '1', h], {cwd: repo, env, encoding: 'utf8'}).trim().split(' ').length < 3) continue;
+      const parents = execFileSync('git', ['rev-list', '--parents', '-n', '1', h], {cwd: repo, env, encoding: 'utf8'}).trim().split(' ').length - 1;
+      if (parents < 2) continue;
+      // --remerge-diff умеет только два родителя: у слияния трёх веток патча не будет — не делаем вид, что он есть
+      if (parents > 2) { console.error(`Слияние ${h} из ${parents} веток — патч не собрать, ревью не выполнено`); return 1; }
       const r = spawnSync('git', ['show', '--remerge-diff', h], {cwd: repo, env, encoding: 'utf8', maxBuffer: 1 << 28});
       if (r.status !== 0) { console.error(`Не получился патч слияния ${h}: ${(r.stderr || '').trim()} — ревью не выполнено`); return 1; }
       fs.writeFileSync(merges[h] = path.join(tmp, `merge-${h.slice(0, 12)}.diff`), r.stdout);
