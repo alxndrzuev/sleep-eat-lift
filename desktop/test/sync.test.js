@@ -94,6 +94,19 @@ test('runAll: sync.json not writable — that service gets an error, the next on
   assert.strictEqual(u.busy, false);
 });
 
+test('runAll: sync.json not writable — the log says error, not «готово» (log and screen agree)', async () => {
+  const dir = tmp(), lines = [];
+  fs.mkdirSync(path.join(dir, 'sync.json'));
+  const log = {info: (m, f) => lines.push(['info', m, f]), warn: (m, f) => lines.push(['warn', m, f])};
+  const u = updater.create({fatsecret: {connected: () => true, update: async () => ({ok: true, days: 3})}},
+    () => new Date('2026-11-22T08:30:00Z'), log);
+  await u.runAll(dir);
+  const fs1 = lines.filter(l => l[1].startsWith('обновление fatsecret'));
+  assert.deepStrictEqual(fs1.map(l => [l[0], l[1]]), [['warn', 'обновление fatsecret: ошибка']]);
+  assert.match(fs1[0][2].error, /sync\.json/);
+  assert.strictEqual(fs1[0][2].days, 3);
+});
+
 test('since: a weight from the scale is not a FatSecret download', () => {
   const dir = tmp();
   store.upsert(dir, 'body.csv', {'2026-11-01': {weight_kg: 80, note: 'FatSecret'}, '2026-12-05': {weight_kg: 80.2, note: 'Весы'}});

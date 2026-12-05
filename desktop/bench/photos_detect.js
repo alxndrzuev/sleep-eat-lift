@@ -60,6 +60,7 @@ async function main() {
       console.log(`${n}/${cfg.jobs.length} ${job.id}`);
     } catch (e) {
       console.log(`ОШИБКА ${job.id}: ${e.message}`);
+      process.exitCode = 1;                                   // прогон со сбоями — не «успех» (кэш — не сбой)
       await win.loadFile(path.join(__dirname, 'detect.html'));   // после сбоя wasm страница мертва — заново
     }
   }
@@ -92,6 +93,7 @@ async function zonesMain(win, call) {
       console.log(`${n}/${cfg.jobs.length} ${job.id}${cached ? ' (кэш)' : ''}`);
     } catch (e) {
       console.log(`ОШИБКА ${job.id}: ${e.message}`);
+      process.exitCode = 1;                                   // прогон со сбоями — не «успех» (кэш — не сбой)
       await win.loadFile(path.join(__dirname, 'detect.html'));
     }
   }

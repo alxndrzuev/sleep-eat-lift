@@ -435,9 +435,10 @@ fwShare.hidden=!(window.health&&window.health.sharePdf);
 fwShare.addEventListener('click', async ()=>{
   const msg=$('#fwmsg'), say=(t,err)=>{ msg.textContent=t; msg.classList.toggle('err',!!err); };
   say(''); fwShare.disabled=true;
+  const rep=fwReport(FWI);                     // неделя — та, что открыта в момент нажатия (дальше — ожидание ответа)
   try{
     const info=await window.health.profiles(), cur=(info.list||[]).find(p=>p.id===info.current), who=cur?cur.name:'';
-    const a=Object.assign({profile:who}, fwReport(FWI));
+    const a=Object.assign({profile:who}, rep);
     const r=await window.health.sharePdf(FoodReport.html(a), FoodReport.fileName(who, a.start));
     if(!r.ok) say('Не получилось: '+(r.error||'ошибка'), true);
     else if(r.saved) say('PDF сохранён');

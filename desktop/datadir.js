@@ -65,10 +65,12 @@ const defaultDir = documents => path.join(documents, 'SEL', 'data');
 /** Папка настроек приложения (как app.getPath('userData')) — для скриптов сборки и разработки вне Electron. */
 /** Настройки приложения SEL, как их кладёт Electron (app.getPath('userData')): Mac — Library/Application Support,
  *  Windows — %APPDATA%, Linux — ~/.config. Для скриптов вне приложения (csv.js, public_check, codex_review). */
-const appUserData = (platform = process.platform, env = process.env, home = os.homedir()) =>
-  platform === 'darwin' ? path.join(home, 'Library', 'Application Support', 'SEL')
-  : platform === 'win32' ? path.join(env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'SEL')
-  : path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'SEL');
+const appUserData = (platform = process.platform, env = process.env, home = os.homedir()) => {
+  const p = platform === 'win32' ? path.win32 : path.posix;   // разделитель — той системы, о которой спросили
+  return platform === 'darwin' ? p.join(home, 'Library', 'Application Support', 'SEL')
+    : platform === 'win32' ? p.join(env.APPDATA || p.join(home, 'AppData', 'Roaming'), 'SEL')
+    : p.join(env.XDG_CONFIG_HOME || p.join(home, '.config'), 'SEL');
+};
 
 /** Папка данных из настроек приложения или null. */
 const configured = () => current(appUserData()).dir;

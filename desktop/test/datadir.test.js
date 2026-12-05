@@ -123,6 +123,7 @@ test('saveCfg: written whole (temp + rename); unreadable config is set aside, no
 
 test('appUserData: where Electron keeps SEL settings on Mac, Windows, Linux', () => {
   assert.strictEqual(dd.appUserData('darwin', {}, '/Users/a'), '/Users/a/Library/Application Support/SEL');
-  assert.strictEqual(dd.appUserData('win32', {APPDATA: 'C:\\Users\\a\\AppData\\Roaming'}, '/h'), path.join('C:\\Users\\a\\AppData\\Roaming', 'SEL'));
+  // пути — по платформе из аргумента, а не той, где идут тесты (на Windows darwin/linux — тоже с «/»)
+  assert.strictEqual(dd.appUserData('win32', {APPDATA: 'C:\\Users\\a\\AppData\\Roaming'}, '/h'), 'C:\\Users\\a\\AppData\\Roaming\\SEL');
   assert.strictEqual(dd.appUserData('linux', {}, '/home/a'), '/home/a/.config/SEL');
 });

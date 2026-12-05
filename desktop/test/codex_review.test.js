@@ -1,6 +1,9 @@
 // scripts/codex_review.js: диапазон коммитов, указания ревьюеру, запуск codex без настроек пользователя и только на чтение.
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const cr = require('../../scripts/codex_review');
 
 test('range: default — not yet pushed; A..B; one commit', () => {
@@ -60,6 +63,10 @@ test('closed: project, data folder and its logs outside home are closed too; ins
   assert.deepStrictEqual(cr.closed('/Users/a', '/Users/a/Documents/SEL/data', R), ['/Users/a', '/Volumes']);
   assert.deepStrictEqual(cr.closed('/Users/a', '/Volumes/Disk/SEL', R), ['/Users/a', '/Volumes']);
   assert.deepStrictEqual(cr.closed('/Users/a', null, '/opt/src/sel'), ['/Users/a', '/Volumes', '/opt/src/sel'], 'проект вне дома: secrets/ и личное');
+  // папку данных переименовали или диск отключён — её путь и журнал рядом (logs/) всё равно закрыты
+  const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'sel-cr-ud-'));
+  fs.writeFileSync(path.join(ud, 'config.json'), JSON.stringify({dataDir: '/Users/Shared/gone/SEL/data'}));
+  assert.strictEqual(cr.savedData(ud), '/Users/Shared/gone/SEL/data');
 });
 
 test('completed: only an explicit last line «РЕВЬЮ ВЫПОЛНЕНО» and no failure anywhere', () => {

@@ -43,6 +43,9 @@ test('days: logged day with totals and meals, empty past day, today empty, futur
   assert.doesNotMatch(t, /Пт 11 дек|Вс 13 дек/);
   assert.match(t, /выполнил/);                         // легенда — только статусы этой недели
   assert.doesNotMatch(t, /мимо цели/);
+  // «записан» без сравнения: цели нет или у дня только калории — легенда не утверждает «цели нет»
+  days[2] = {date: '2026-12-09', status: 'full', k: 2100};
+  assert.match(text(html({days, today: '2026-12-10'})), /записан, без сравнения с целью/);
 });
 
 test('day with products but no total is shown with its products, not as «не записывал»', () => {

@@ -65,7 +65,12 @@ function prompt({shas, merges = {}}) {
 /** Что закрыть для чтения командам Codex: домашняя папка целиком, внешние диски (там бывают копии Time Machine), сам
  *  проект (в нём secrets/, CLAUDE.local.md, photo-bench-own/), папка данных SEL и журнал работы рядом с ней (logs/) —
  *  где бы они ни были. */
-function closed(home = os.homedir(), data = (() => { try { return datadir.configured(); } catch { return null; } })(), root = ROOT) {
+/** Папка данных из настроек SEL — и пропавшая (переименовали, диск отключён): журнал logs/ рядом с ней может остаться. */
+function savedData(userData = datadir.appUserData()) {
+  try { const c = datadir.current(userData); return c.dir || c.missing; } catch { return null; }
+}
+
+function closed(home = os.homedir(), data = savedData(), root = ROOT) {
   const real = p => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
   const out = [home, '/Volumes'];
   const add = p => { if (p && !out.some(d => p === d || p.startsWith(d + path.sep))) out.push(p); };
@@ -135,7 +140,8 @@ function main() {
                                                    encoding: 'utf8', maxBuffer: 1 << 28});
     const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '';
     if (r.status !== 0 || !text || !completed(text)) {
-      console.error(`Codex не справился (код ${r.status}). Вывод:\n${(text || r.stderr || r.stdout || '').trim().split('\n').slice(-30).join('\n')}`);
+      // ответ без отметки о конце — целиком: в нём могут быть замечания, их читают до решения о push
+      console.error(`Codex не справился (код ${r.status}). Вывод:\n${text || (r.stderr || r.stdout || '').trim().split('\n').slice(-30).join('\n')}`);
       return 1;
     }
     console.log(text.replaceAll(fs.realpathSync(repo) + path.sep, '').replaceAll(repo + path.sep, ''));   // пути — от корня проекта
@@ -145,5 +151,5 @@ function main() {
   }
 }
 
-module.exports = {parseRange, prompt, completed, codexArgs, codexEnv, closed, cleanGitEnv, missing, DONE, FAIL};
+module.exports = {parseRange, prompt, completed, codexArgs, codexEnv, closed, savedData, cleanGitEnv, missing, DONE, FAIL};
 if (require.main === module) process.exitCode = main();
