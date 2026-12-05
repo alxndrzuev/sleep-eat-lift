@@ -203,8 +203,10 @@ async function update({dir, app, user, months: [a, b], fetch, timeout, today = n
     throw e;
   }
   store.upsert(dir, 'nutrition_daily.csv', food);
-  const have = new Set(store.read(dir, 'body.csv').map(r => r.date));
-  store.upsert(dir, 'body.csv', Object.fromEntries(Object.entries(wt).map(([d, kg]) => [d, have.has(d) ? {weight_kg: kg} : {weight_kg: kg, note: 'FatSecret'}])));
+  // день с весом с весов (scale.js, пометка «Весы») FatSecret не перезаписывает
+  const have = new Map(store.read(dir, 'body.csv').map(r => [r.date, r.note]));
+  store.upsert(dir, 'body.csv', Object.fromEntries(Object.entries(wt).filter(([d]) => have.get(d) !== 'Весы')
+    .map(([d, kg]) => [d, have.has(d) ? {weight_kg: kg} : {weight_kg: kg, note: 'FatSecret'}])));
   // продукты скачанных дней заменяются целиком: удалённые в дневнике записи этих дней убираются
   const fresh = new Set(got.map(r => r.id)), inDays = new Set(days);
   store.remove(dir, 'food_entries.csv', store.read(dir, 'food_entries.csv').filter(r => inDays.has(r.date) && !fresh.has(r.id)).map(r => r.id));
