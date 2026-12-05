@@ -50,6 +50,8 @@
       "menu.js",
       "scale.js",
       "scalectl.js",
+      "tray.js",
+      "tray/*.png",
       "log.js",
       "CHANGELOG.md",
       "root_readme.md",
