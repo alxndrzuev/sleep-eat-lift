@@ -80,6 +80,7 @@ var Dataset = (function () {
     const d = {};
     const body = T("body");
     d.weight = body.filter(b => b.weight_kg != null).map(b => [b.date, b.weight_kg]);
+    d.fat = body.filter(b => b.weight_kg != null && b.fat_pct != null).map(b => [b.date, b.fat_pct]);   // % жира с весов
 
     const nut = T("nutrition_daily");
     d.kcal = nut.filter(n => n.kcal != null).map(n => [n.date, n.kcal]);

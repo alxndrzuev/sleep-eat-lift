@@ -47,6 +47,12 @@ test('series skip empty values', () => {
   assert.deepStrictEqual(d.weight, [['2026-11-01', 72.5]]);
 });
 
+test('fat % from the scale — only days with weight and fat', () => {
+  const d = build(raw({body: [{date: '2026-11-01', weight_kg: 72.5, note: 'FatSecret', fat_pct: null, impedance: null},
+    {date: '2026-12-05', weight_kg: 71.35, note: 'Весы', fat_pct: 17.1, impedance: 590}]}));
+  assert.deepStrictEqual(d.fat, [['2026-12-05', 17.1]]);
+});
+
 test('modules and date', () => {
   const d = build(raw());
   assert.deepStrictEqual(d.modules, ['photos']);
