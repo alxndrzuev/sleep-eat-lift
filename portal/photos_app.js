@@ -215,95 +215,27 @@
     } catch (e) { return null; }
   }
 
-  // ---------- папка data/photos внутри проекта (File System Access API; ссылка на папку — в IndexedDB) ----------
+  // ---------- папка фото: только в приложении SEL (PhotosFs → photos профиля) ----------
+  // Страница, открытая в браузере с диска, фото не сохраняет: прежде она писала в папку проекта (data/photos), то есть
+  // личные снимки — в рабочую папку репозитория. Сохраняет только SEL, в папку данных профиля.
 
-  const DB = "health-photos";
+  const ONLY_APP = "Сохранять фото можно только в приложении SEL: в браузере страница только показывает снимки.";
   let dirOverride = null;
-  const idb = () => new Promise((ok, fail) => {
-    const q = indexedDB.open(DB, 1);
-    q.onupgradeneeded = () => q.result.createObjectStore("handles");
-    q.onsuccess = () => ok(q.result); q.onerror = () => fail(q.error);
-  });
-  async function idbDo(mode, fn) {
-    const db = await idb();
-    try {
-      return await new Promise((ok, fail) => {
-        const t = db.transaction("handles", mode), q = fn(t.objectStore("handles"));
-        t.oncomplete = () => ok(q.result); t.onerror = () => fail(t.error);
-      });
-    } finally { db.close(); }
-  }
-  const idbGet = k => idbDo("readonly", s => s.get(k)).catch(() => null);
-  const idbSet = (k, v) => idbDo("readwrite", s => s.put(v, k));
 
-  /** Для проверок: писать в эту папку (например, OPFS), минуя выбор. */
+  /** Для проверок: писать в эту папку (например, OPFS), минуя приложение. */
   function useDirectory(handle) { dirOverride = handle; }
 
-  /** Забыть папку; прежнюю выбранную оставить как «last» — следующее окно выбора откроется сразу в ней. */
-  async function forgetDir() {
-    dirOverride = null;
-    const saved = await idbGet("dir");
-    const rootH = saved && (saved.kind ? saved : saved.root);
-    if (rootH) await idbSet("last", rootH).catch(() => null);
-    await idbDo("readwrite", s => s.delete("dir")).catch(() => null);
-  }
+  /** Есть куда писать: приложение SEL (или папка для проверок). */
+  async function hasDir() { return !!dirOverride || !!appDir(); }
 
-  /** Папка уже выбрана (тогда Chrome максимум переспросит доступ), иначе нужен шаг «Где сохранять». */
-  async function hasDir() { return !!dirOverride || !!appDir() || !!(await idbGet("dir")); }
-
-  /** В приложении SEL папка фото известна заранее (data/photos пользователя) — выбор не нужен. */
+  /** В приложении SEL папка фото известна заранее (data/photos пользователя). */
   function appDir() { return root.PhotosFs ? root.PhotosFs.root() : null; }
 
-  /** Спуститься от выбранной папки по пути (data → photos), создавая недостающие папки. */
-  async function descend(h, path) {
-    for (const part of path) h = await h.getDirectoryHandle(part, {create: true});
-    return h;
-  }
-
-  /** Куда писать от выбранной папки: путь по PhotosCore.resolveFolder (папка проекта → data/photos) или null. */
-  async function targetPath(h) {
-    const kids = [];
-    for await (const [n] of h.entries()) kids.push(n);
-    return C.resolveFolder(h.name, kids);
-  }
-
-  /**
-   * Папка для записи фото. interactive — можно спросить доступ / открыть выбор (только из обработчика клика).
-   * Выбрать можно папку проекта (sleep-eat-lift), data или саму photos — фото всё равно лягут в data/photos (PhotosCore.resolveFolder).
-   * В IndexedDB — выбранная папка; куда писать от неё, считается каждый раз заново (в т.ч. для выбора в прежнем формате).
-   * Другую папку не принимаем: сохранённое туда страница не увидит.
-   */
-  async function getDir({interactive}) {
+  /** Папка для записи фото; вне приложения — ошибка ONLY_APP. */
+  async function getDir() {
     if (dirOverride) return dirOverride;
     if (appDir()) return appDir();
-    const saved = await idbGet("dir");
-    const rootH = saved && (saved.kind ? saved : saved.root);           // прежний формат — сама папка
-    if (rootH) {
-      let perm = await rootH.queryPermission({mode: "readwrite"});
-      if (perm !== "granted") {
-        if (!interactive) return null;
-        perm = await rootH.requestPermission({mode: "readwrite"});
-      }
-      if (perm !== "granted") return null;
-      const r = await targetPath(rootH);
-      if (r.path) return descend(rootH, r.path);
-      await forgetDir();                                                  // запомнена не та папка — спросить заново
-      if (!interactive) return null;
-    }
-    if (!interactive) return null;
-    if (!root.showDirectoryPicker) throw new Error("Этот браузер не умеет сохранять в папку — откройте страницу в Chrome или Edge.");
-    // окно выбора — сразу в прежней папке проекта, если она была (иначе — «Документы»; путь к проекту страница подсказывает)
-    const last = await idbGet("last");
-    let picked;
-    for (const startIn of last ? [last, "documents"] : ["documents"]) {
-      try { picked = await root.showDirectoryPicker({id: "health-project", mode: "readwrite", startIn}); break; }
-      catch (e) { if (e.name === "AbortError") return null; if (startIn === "documents") throw e; }   // прежней папки нет — с «Документов»
-    }
-    const r = await targetPath(picked);
-    if (!r.path) { alert(r.warn); return null; }
-    await idbSet("dir", {root: picked});
-    await idbSet("last", picked).catch(() => null);
-    return descend(picked, r.path);
+    throw new Error(ONLY_APP);
   }
 
   async function fileIn(dir, path, create) {
@@ -363,6 +295,10 @@
    * отрисовка — каждый снимок читается дважды. Строго по одному: память. Сбой зон снимок не теряет: он сохраняется без zones,
    * ошибка — в failed с zones: true. У всех снимков с точками — sfit (масштаб нынешней подгонки). ms — время всего и зон.
    */
+  /** Файл снимка: загружаемый — e.file; при пересборке — читается из e.handle только на время своего шага (в приложении
+   *  getFile читает весь файл: держать все оригиналы разом — память под весь архив). */
+  const fileOf = e => e.file || e.handle.getFile();
+
   async function processBatch(dir, entries, index, onProgress) {
     const v = Date.now(), failed = [], thumbScale = 240 / C.FRAME.H, ms = {total: 0, zones: 0};
     const zoneFail = (e, err) => failed.push({name: e.name, error: "зоны: " + String(err && err.message || err), zones: true});
@@ -376,8 +312,9 @@
         // Не разобрался (HEIC, библиотеки, фигура, нет места) — прежний оригинал и запись в индексе остаются как были
         const old = index.photos[e.name];
         say(i, "читаю снимок");
-        const sha = await sha256(e.file), shot = await readExif(e.file);   // чтобы узнать те же снимки при повторной загрузке
-        d = await decode(e.file);
+        const file = await fileOf(e);
+        const sha = await sha256(file), shot = await readExif(file);   // чтобы узнать те же снимки при повторной загрузке
+        d = await decode(file);
         say(i, "ищу фигуру");
         const {kp, mask} = await detectFull(d.img);
         e.zc = null;
@@ -390,8 +327,8 @@
         const view = await renderScaled(d.img, 2400, 0.85), thumb = kp ? null : await renderScaled(d.img, 240, 0.8);
         if (e.upload) {
           say(i, "сохраняю оригинал");
-          e.original = `originals/${e.name}.${extOf(e.file)}`;
-          await writeFile(dir, e.original, e.file);                        // тот же формат — замена файла целиком (photosfs: .tmp → rename)
+          e.original = `originals/${e.name}.${extOf(file)}`;
+          await writeFile(dir, e.original, file);                        // тот же формат — замена файла целиком (photosfs: .tmp → rename)
         }
         await writeFile(dir, `view/${e.name}.jpg`, view);
         if (!kp) {
@@ -418,7 +355,7 @@
       onProgress && onProgress(`Выравниваю: ${i + 1} из ${todo.length}`, i, todo.length);
       let d = null;
       try {
-        d = await decode(e.file);
+        d = await decode(await fileOf(e));
         await writeFile(dir, `aligned/${e.name}.jpg`, await renderAligned(d.img, tf));
         await writeFile(dir, `thumbs/${e.name}.jpg`, await renderAligned(d.img, tf, thumbScale, 0.8));
         Object.assign(p, {by: tf.by, feet_cut: tf.feet_cut, s: Math.round(tf.s * 1e5) / 1e5, th: Math.round(tf.th * 1e5) / 1e5});
@@ -486,7 +423,7 @@
       if (!n) { skipped.push(fname); continue; }
       const name = `${n.date}_${n.pose}`;
       if (entries.some(e => e.name === name)) { skipped.push(fname); continue; }
-      entries.push({name, date: n.date, pose: n.pose, file: await h.getFile(), original: `originals/${fname}`, upload: false});
+      entries.push({name, date: n.date, pose: n.pose, handle: h, original: `originals/${fname}`, upload: false});
     }
     entries.sort((a, b) => a.name < b.name ? -1 : 1);
     const res = await processBatch(dir, entries, index, onProgress);
@@ -508,6 +445,6 @@
   const memory = () => ({heif: heif ? heif.HEAPU8.length : 0});
 
   root.PhotosApp = Object.assign(root.PhotosApp || {}, {loadVendor, decode, release, detect, detectFull, detectRaw, renderAligned, renderScaled, readExif,
-    zoneContours, zoneRecord, renderZone, getDir, hasDir, forgetDir, useDirectory, readIndex, writeIndex, saveSeries, rebuildAll, removePhoto, setHeight,
+    zoneContours, zoneRecord, renderZone, getDir, hasDir, useDirectory, ONLY_APP, readIndex, writeIndex, saveSeries, rebuildAll, removePhoto, setHeight,
     sha256, memory});
 })(window);

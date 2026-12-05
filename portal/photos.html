@@ -169,7 +169,7 @@ img{-webkit-user-drag:none;user-select:none}   /* клик по снимку н�
 <div class="card" id="empty" hidden>
   <h2>Фото пока нет</h2>
   <p>Нажмите «Загрузить фото» — там же подсказки, какие позы снимать и как, — или перетащите снимки серии на страницу.</p>
-  <p class="muted">Фото сохраняются в папку <b>data/photos</b> внутри папки проекта: оригинал как есть и версия, выровненная под один масштаб фигуры. В первый раз Chrome попросит один раз выбрать папку — выберите папку проекта <b>sleep-eat-lift</b> (в ней лежат portal и data): страница сама найдёт или создаст в ней data/photos. Так устроена защита в браузере: страница с диска может писать только туда, куда вы разрешили.</p>
+  <p class="muted">Фото сохраняются в папку <b>photos</b> профиля в папке данных SEL: оригинал как есть и версия, выровненная под один масштаб фигуры. Они остаются только на этом компьютере.</p>
 </div>
 
 <div class="card zbanner" id="zrebuild" hidden><span>Для сравнения по зонам пересоберите фото (несколько минут)</span>
@@ -201,8 +201,8 @@ img{-webkit-user-drag:none;user-select:none}   /* клик по снимку н�
   <div class="muted" style="margin-bottom:8px">Клик — поставить справа (оранжевая), Shift+клик — слева (синяя)</div>
   <div class="strip" id="strip"></div>
 </div>
-<div class="muted">Фото хранятся только на этом компьютере — в папке data/photos внутри папки проекта (originals/ — оригиналы как есть, aligned/ — выровненные); вся обработка идёт в браузере, в интернет ничего не уходит. Нужен Chrome или Edge. Клик по фото — открыть в полном размере. «Выровнено» — все фото приведены к одному масштабу по росту (подгонка по многим точкам: макушка, глаза, уши, плечи, колени, щиколотки, пятки, подошвы), наклон выпрямлен, подошвы на одной линии, корпус по центру; ширину плеч, талии и живота можно сравнивать ползунком. Свет выровнять нельзя — сравнивать лучше серии с похожим светом; новые снимать утром, до еды, на том же месте.</div>
-<div class="muted foot"><button class="link" id="rebuildBtn">Пересобрать всё</button><button class="link" id="forgetBtn">Выбрать другую папку</button></div>
+<div class="muted">Фото хранятся только на этом компьютере — в папке photos профиля в папке данных SEL (originals/ — оригиналы как есть, aligned/ — выровненные); вся обработка идёт в SEL, в интернет ничего не уходит. Клик по фото — открыть в полном размере. «Выровнено» — все фото приведены к одному масштабу по росту (подгонка по многим точкам: макушка, глаза, уши, плечи, колени, щиколотки, пятки, подошвы), наклон выпрямлен, подошвы на одной линии, корпус по центру; ширину плеч, талии и живота можно сравнивать ползунком. Свет выровнять нельзя — сравнивать лучше серии с похожим светом; новые снимать утром, до еды, на том же месте.</div>
+<div class="muted foot"><button class="link" id="rebuildBtn">Пересобрать всё</button></div>
 </div>
 
 <div class="drop-hint">Отпустите — загрузить снимки</div>
@@ -408,8 +408,7 @@ function zoneCharts() {
     return `<div class="zc"><b>${esc(l.name)}, ${unit}</b>${svg}<div class="muted">${noise} · ${pts.length} ${plural(pts.length, "серия", "серии", "серий")}</div></div>`;
   }).join("");
 }
-let canWrite = inApp;                            // рост можно записать: приложение или в браузере уже выбрана папка
-APP.hasDir().then(ok => { if (ok && !canWrite) { canWrite = true; heightField(); } }).catch(() => {});
+const canWrite = inApp;                          // рост и фото пишет только приложение SEL
 /** Поле «Рост, см» в «Замерах» (пишется в индекс фото); без роста — подсказка. */
 function heightField() {
   const h = D.height_cm, hint = h ? "" : `<span class="muted">укажите рост, чтобы видеть мм</span>`;
@@ -426,8 +425,7 @@ async function saveHeight() {
   if (busy) return err("Идёт запись фото — дождитесь конца");
   busy = true;
   try {
-    const dir = await APP.getDir({interactive: true});
-    if (!dir) { busy = false; return err("Нет доступа к папке с фото"); }
+    const dir = await APP.getDir();
     const index = await APP.setHeight(dir, cm);
     const near = await reloadIndex(index.folder_id);
     busy = false;
@@ -684,29 +682,10 @@ function renderPlan() {
   $("mSave").onclick = save;
 }
 
-/** Первый раз — шаг «Где сохранять фото»: путь к папке проекта (копируется для ⌘⇧G) и кнопка, открывающая окно Chrome. */
-function askFolder(fn) {
-  const path = P.projectPath(location.pathname);
-  mbox.innerHTML = `<h2>Где сохранять фото</h2>
-    <p>Chrome один раз спросит папку: страница, открытая с диска, может писать только туда, куда вы разрешили.
-      Выберите <b>папку проекта</b> — в ней лежат portal и data. Фото лягут в data/photos, страница создаст её сама.</p>
-    ${path ? `<p><span class="path">${esc(path)}</span></p>
-      <p class="muted">По кнопке этот путь скопируется. В окне выбора нажмите <b>⌘⇧G</b>, затем <b>⌘V</b> и <b>Enter</b> — и «Выбрать».</p>` : ""}
-    <div class="mfoot"><button class="btn" id="mBack">${job && job.series ? "Назад" : "Отмена"}</button>
-      <button class="btn main" id="mPick">Выбрать папку проекта</button></div>`;
-  $("mBack").onclick = job && job.series ? renderPlan : closeModal;
-  $("mPick").onclick = async () => {
-    try { if (path) await navigator.clipboard.writeText(path); } catch (e) { /* не скопировалось — путь виден на экране */ }
-    withDir(fn, true);
-  };
-}
-
-async function withDir(fn, picking) {
-  if (!picking && !(await APP.hasDir())) return askFolder(fn);
+async function withDir(fn) {
   let dir;
-  try { dir = await APP.getDir({interactive: true}); }
+  try { dir = await APP.getDir(); }
   catch (e) { return message(job.title, `<p class="bad">${failText(e)}</p>`); }
-  if (!dir) return message(job.title, `<p>Без доступа к папке сохранить нельзя. Попробуйте ещё раз: выберите папку проекта <b>sleep-eat-lift</b> и разрешите доступ.</p>`);
   busy = true;
   try { await fn(dir); }
   catch (e) { busy = false; message(job.title, `<p class="bad">Ошибка: ${failText(e)}</p>`); }
@@ -775,13 +754,8 @@ $("view").addEventListener("click", e => {
   });
 });
 
-$("forgetBtn").onclick = async () => {
-  if (busy) return;
-  await APP.forgetDir();
-  alert("Готово: при следующем сохранении Chrome спросит папку — выберите папку проекта sleep-eat-lift, фото лягут в data/photos.");
-};
 
-/** Перечитать индекс по относительному пути — так видно, что выбрана папка рядом с проектом; перерисовать страницу. */
+/** Перечитать индекс (SEL отдаёт его из папки профиля) — так видно, что записанное читается; перерисовать страницу. */
 function reloadIndex(folderId) {
   return new Promise(ok => {
     const s = document.createElement("script");
@@ -792,7 +766,7 @@ function reloadIndex(folderId) {
   });
 }
 
-const NOT_NEAR = "Страница не видит сохранённое в папке data/photos внутри папки проекта — похоже, выбрана другая папка. Нажмите внизу страницы «Выбрать другую папку», выберите папку проекта sleep-eat-lift и сохраните ещё раз.";
+const NOT_NEAR = "Записано, но страница не может перечитать список фото — обновите страницу (⌘R). Если не поможет — «Пересобрать всё» внизу страницы.";
 async function afterWrite(res, head) {
   const near = await reloadIndex(res.index.folder_id);
   setIndex(near ? window.PHOTOS_INDEX : res.index, true);

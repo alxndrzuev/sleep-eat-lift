@@ -10,15 +10,16 @@ const vm = require('node:vm');
 const pfs = require('../photosfs');
 const {source} = require('./_portal');
 
-function page() {
+function page(seen = []) {                       // seen — журнал: чтения оригиналов и разбор снимков, по порядку
   const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'health-photo-')), 'photos');
   fs.mkdirSync(root);
   const call = f => async (...a) => { try { return f(root, ...a); } catch (e) { throw Object.assign(new Error(e.message), {code: e.code}); } };
-  const health = {photos: {list: call(pfs.list), read: call(pfs.read), write: call(pfs.write), mkdir: call(pfs.mkdir),
+  const read = call(pfs.read);
+  const health = {photos: {list: call(pfs.list), read: async (rel, ...a) => { if (/^originals\//.test(rel)) seen.push('read'); return read(rel, ...a); }, write: call(pfs.write), mkdir: call(pfs.mkdir),
                            remove: call(pfs.remove), exists: call(pfs.exists)}};
   const document = {currentScript: null, createElement: () => ({}), head: {appendChild: s => setTimeout(() => s.onerror())}};
   const ctx = vm.createContext({health, document, File, Blob, TextEncoder, Uint8Array, ArrayBuffer, DOMException, crypto, console, setTimeout,
-                                createImageBitmap: async () => { throw new Error('не удалось разобрать снимок'); }});
+                                createImageBitmap: async () => { seen.push('decode'); throw new Error('не удалось разобрать снимок'); }});
   ctx.window = ctx;
   for (const f of ['photos_core.js', 'photos_fs.js', 'photos_app.js']) vm.runInContext(source(f), ctx, {filename: f});
   return {root, dir: ctx.PhotosFs.root(), app: ctx.PhotosApp};
@@ -70,4 +71,13 @@ test('remove: a file that cannot be deleted is an error, the entry stays', async
   await assert.rejects(app.removePhoto(dir, '2026-11-01_front'));
   assert.ok(fs.existsSync(path.join(root, 'originals', '2026-11-01_front.jpg')));
   assert.ok((await app.readIndex(dir)).photos['2026-11-01_front']);
+});
+
+test('rebuild reads originals one at a time — not the whole archive into memory first', async () => {
+  const seen = [];
+  const {root, dir, app} = page(seen);
+  fs.mkdirSync(path.join(root, 'originals'));
+  for (const d of ['01', '02', '03']) fs.writeFileSync(path.join(root, 'originals', `2026-11-${d}_front.jpg`), 'X');
+  await app.rebuildAll(dir, what => { if (/читаю снимок/.test(what)) seen.push('step'); });
+  assert.deepStrictEqual(seen, ['step', 'read', 'step', 'read', 'step', 'read'], 'каждый оригинал — на своём шаге');
 });

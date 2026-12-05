@@ -1,7 +1,8 @@
 // portal/photos_core.js — чистая логика страницы «Фото» (разбор имён, позы, медианы, выравнивание, данные страницы).
 const test = require('node:test');
 const assert = require('node:assert');
-const {load, J} = require('./_portal');
+const vm = require('node:vm');
+const {load, J, source} = require('./_portal');
 
 const js = load('photos_core.js');
 
@@ -152,22 +153,17 @@ test('validate plan', () => {
   assert.match(v([{date: '', rows: [{id: 0, pose: 'front'}]}]), /дата/);
 });
 
-test('project path from the page address', () => {
-  assert.strictEqual(js('PhotosCore.projectPath("/Users/u/Documents/claude/sleep-eat-lift/portal/photos.html")'), '/Users/u/Documents/claude/sleep-eat-lift');
-  assert.strictEqual(js('PhotosCore.projectPath("/Users/a/My%20Docs/%D0%B7%D0%B4%D0%BE%D1%80%D0%BE%D0%B2%D1%8C%D0%B5/portal/photos.html")'),
-    '/Users/a/My Docs/здоровье');
-  assert.strictEqual(js('PhotosCore.projectPath("/x/photos.html")'), null);
-});
-
-test('chosen folder → where to write photos', () => {
-  const r = (name, kids) => js(`PhotosCore.resolveFolder(${J(name)}, ${J(kids)})`);
-  assert.deepStrictEqual(r('sleep-eat-lift', ['portal', 'data', 'scripts']), {path: ['data', 'photos'], warn: null});   // папка проекта
-  assert.deepStrictEqual(r('мой-проект', ['data', 'portal']), {path: ['data', 'photos'], warn: null});         // как бы ни называлась
-  assert.deepStrictEqual(r('data', ['body.csv', 'photos_2']), {path: ['photos'], warn: null});
-  assert.deepStrictEqual(r('photos', ['originals']), {path: [], warn: null});
-  const bad = r('Downloads', ['a.jpg']);
-  assert.strictEqual(bad.path, null);
-  assert.match(bad.warn, /sleep-eat-lift/);
+test('photos are saved only by the SEL app — the page in a browser does not write into the project folder', async () => {
+  const src = source('photos_app.js');
+  assert.ok(!/showDirectoryPicker|indexedDB/.test(src), 'нет выбора папки и её запоминания');
+  assert.ok(!/projectPath|resolveFolder/.test(source('photos_core.js')));
+  const html = source('photos.html');
+  assert.ok(!/sleep-eat-lift|папк[уи] проекта|forgetBtn/.test(html), 'нет подсказок «выберите папку проекта»');
+  const ctx = vm.createContext({console, document: {currentScript: null, createElement: () => ({}), head: {appendChild() {}}}});
+  ctx.window = ctx;
+  for (const f of ['photos_core.js', 'photos_app.js']) vm.runInContext(source(f), ctx, {filename: f});
+  assert.strictEqual(await ctx.PhotosApp.hasDir(), false);
+  await assert.rejects(ctx.PhotosApp.getDir(), /только в приложении SEL/);
 });
 
 const kp = pts => js(`PhotosCore.keypointsFromLandmarks(${lm(pts)}, 1000, 2000)`);

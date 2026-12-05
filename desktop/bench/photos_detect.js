@@ -16,6 +16,12 @@ const B = require('../../scripts/photos_bench_lib.js');
 
 const cfg = JSON.parse(fs.readFileSync(process.argv[process.argv.length - 1], 'utf8'));
 const out = (job, variant) => path.join(cfg.cacheDirs[job.source], `${job.id}__${variant}.json`);
+/** Запись кэша, если она про этот снимок (sha) и эти параметры; иначе null — пересчитать (имя файла — по id: одна дата и
+ *  поза у двух профилей или заменённый оригинал дают то же имя). */
+function cached(job, variant) {
+  try { const r = JSON.parse(fs.readFileSync(out(job, variant), 'utf8')); return B.cacheFresh(r, job, cfg.params) ? r : null; }
+  catch (e) { return null; }
+}
 
 async function main() {
   const win = new BrowserWindow({show: false, webPreferences: {backgroundThrottling: false}});
@@ -27,7 +33,7 @@ async function main() {
     n++;
     fs.mkdirSync(cfg.cacheDirs[job.source], {recursive: true});
     const wanted = (job.crops ? job.crops.map(c => c.variant) : B.VARIANTS).flatMap(v => [v, v + '_mirror']);
-    if (wanted.every(v => fs.existsSync(out(job, v)))) continue;
+    if (wanted.every(v => cached(job, v))) continue;
     try {
       const {w, h} = await call('load', fs.readFileSync(job.file).toString('base64'), path.basename(job.file));
       const save = (crop, r) => {
@@ -44,7 +50,7 @@ async function main() {
       let crops = job.crops;
       if (!crops) {
         // целый снимок — первым: по его точкам режутся остальные варианты
-        let full = fs.existsSync(out(job, 'full')) ? JSON.parse(fs.readFileSync(out(job, 'full'), 'utf8')) : null;
+        let full = cached(job, 'full');
         if (!full) {
           const c = {variant: 'full', x: 0, y: 0, w, h, mirror: false};
           full = save(c, (await call('run', [c], cfg.params))[0]);
@@ -53,7 +59,7 @@ async function main() {
         crops = B.VARIANTS.map(v => lmPx || v === 'full' ? Object.assign({variant: v}, B.cropBox(v, lmPx, w, h, job.id)) : null)
           .filter(c => c && c.w);
       }
-      const todo = crops.flatMap(both).filter(c => !fs.existsSync(out(job, c.mirror ? c.variant + '_mirror' : c.variant)));
+      const todo = crops.flatMap(both).filter(c => !cached(job, c.mirror ? c.variant + '_mirror' : c.variant));
       const res = todo.length ? await call('run', todo, cfg.params) : [];
       todo.forEach((c, i) => save(c, res[i]));
       await call('free');
