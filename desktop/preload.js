@@ -38,6 +38,12 @@ contextBridge.exposeInMainWorld('health', {
   whatsNewSeen: () => ipcRenderer.invoke('health:whatsNewSeen'),
   changelog: () => ipcRenderer.invoke('health:changelog'),
   onStatus: cb => ipcRenderer.on('health:status', (e, s) => cb(s)),
+  // весы (только Mac): состояние и настройки, сохранить, проверка (живые замеры, ничего не пишет)
+  scale: () => ipcRenderer.invoke('health:scale'),
+  scaleSave: vals => ipcRenderer.invoke('health:scaleSave', vals),
+  scaleTest: on => ipcRenderer.invoke('health:scaleTest', on),
+  onScale: cb => ipcRenderer.on('health:scale', (e, s) => cb(s)),
+  onScalePacket: cb => ipcRenderer.on('health:scalePacket', (e, p) => cb(p)),
   // файлы фото — только внутри data/photos (страница строит из них папку: portal/photos_fs.js)
   photos: {
     list: rel => ipcRenderer.invoke('health:photos', 'list', rel),

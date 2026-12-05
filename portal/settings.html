@@ -49,6 +49,10 @@ table.hist tr.now td{font-weight:600}
 textarea{width:100%;box-sizing:border-box;font:inherit;line-height:1.5;padding:8px;margin-top:10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-0,transparent);color:var(--text-primary);resize:vertical}
 .plantext{white-space:pre-wrap;line-height:1.5;color:var(--text-secondary);padding:4px 0 8px}
 table.hist tr.past td{color:var(--text-secondary)}
+.form select{font:inherit;padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--surface-0,transparent);color:var(--text-primary)}
+.sw{display:flex;gap:8px;align-items:center;cursor:pointer}
+.sctest{margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px}
+.sctest .big{font-size:28px;font-weight:600;font-variant-numeric:tabular-nums}
 table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--text-primary)}
 </style>
 </head>
@@ -79,6 +83,32 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
     <h2>Whoop</h2>
     <div class="desc">Сон, восстановление, пульс, шаги и тренировки — из Whoop. Нажмите «Подключить», войдите в Whoop и разрешите доступ.</div>
     <div class="svc"><span class="state"></span><button class="btn connect">Подключить Whoop</button><button class="btn plain refresh" hidden>Обновить данные</button><button class="btn plain disconnect">Отключить</button><span class="muted last"></span></div>
+    <div class="err" hidden></div>
+  </div>
+
+  <div class="card" id="scale" hidden>
+    <h2>Весы</h2>
+    <div class="desc">SEL на этом Mac сам слушает весы по Bluetooth и записывает вес и процент жира — приложение производителя
+      не нужно. Слышно, пока SEL открыт и Mac не спит; закрытый Mac взвешивание пропустит, но весы ещё какое-то время
+      повторяют последний замер — откройте Mac вскоре после весов. Записывается первое взвешивание за день.</div>
+    <div class="svc"><label class="sw"><input type="checkbox" id="scOn"> Записывать взвешивания в этот профиль</label><span class="state" id="scState"></span></div>
+    <div class="svc" id="scElse" hidden><span class="muted" id="scElseText"></span><button class="btn plain" id="scHere">Перенести сюда</button></div>
+    <div class="form">
+      <label style="grid-column:span 2">Тип весов<select id="scType"></select></label>
+      <label>Рост, см<input id="scHeight" inputmode="numeric"></label>
+      <label>Год рождения<input id="scYear" inputmode="numeric"></label>
+      <label>Пол<select id="scSex"><option value="">—</option><option value="m">мужской</option><option value="f">женский</option></select></label>
+    </div>
+    <div class="muted" style="font-size:12px;margin-top:6px">Рост, год рождения и пол нужны только для процента жира. Жир весы
+      меряют, если стоять босиком; домашние весы ошибаются на несколько процентов — смотрите на изменения.</div>
+    <div class="svc"><button class="btn" id="scSave">Сохранить</button><button class="btn plain" id="scTest">Проверить весы</button><span id="scSaved"></span></div>
+    <div class="muted" id="scLast" style="margin-top:8px"></div>
+    <div class="sctest" hidden>
+      <div class="big" id="scNow">—</div>
+      <div class="muted" id="scHint">Встаньте на весы босиком. Проверка ничего не записывает.</div>
+      <table class="hist"><thead><tr><th>Время</th><th>Вес, кг</th><th>Что</th><th>Сопротивление, Ом</th><th>Жир</th><th>Сигнал</th></tr></thead>
+        <tbody id="scRows"></tbody></table>
+    </div>
     <div class="err" hidden></div>
   </div>
 
@@ -371,6 +401,71 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
   });
   $('#suppAdd').onclick = async () => done('#suppSaved', await H.addSupplement({start: $('#sStart').value, name: $('#sName').value,
     dose: $('#sDose').value, timing: $('#sTiming').value, purpose: $('#sPurpose').value, note: $('#sNote').value}));
+
+  // весы (только Mac): включить — пишут в этот профиль; проверка — живые замеры без записи
+  if (H.scale) {
+    const STATE = {on: 'слушаю', off: 'Bluetooth выключен', unsupported: 'Bluetooth недоступен', stopped: 'слушатель перезапускается',
+      unauthorized: 'нет разрешения на Bluetooth: Системные настройки → Конфиденциальность и безопасность → Bluetooth → SEL',
+      missing: 'слушателя весов нет в этой сборке'};
+    const kgf = v => Number(v).toLocaleString('ru-RU', {minimumFractionDigits: 1, maximumFractionDigits: 2});
+    let sc = null, typed = false;
+    function showScale(x) {
+      sc = x;
+      $('#scale').hidden = !x.available;
+      if (!x.available) return;
+      const mine = x.enabled && x.profile === x.current;
+      $('#scOn').checked = mine;
+      const st = (x.enabled || x.testing) ? STATE[x.state] || '' : 'выключено';
+      $('#scState').textContent = st;
+      $('#scState').className = 'state ' + ((x.enabled || x.testing) && x.state === 'on' ? 'on' : 'off');
+      $('#scElse').hidden = !(x.enabled && !mine);
+      $('#scElseText').textContent = x.enabled && !mine ? 'Сейчас весы записывают в профиль «' + x.profileName + '».' : '';
+      $('#scType').innerHTML = x.types.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
+      $('#scType').value = x.type;
+      if (!typed) {
+        $('#scHeight').value = x.person.height ?? '';
+        $('#scYear').value = x.person.birthYear ?? '';
+        $('#scSex').value = x.person.sex || '';
+      }
+      $('#scLast').textContent = x.last ? 'Последнее с весов: ' + fmt(x.last.date) + ' — ' + kgf(x.last.kg) + ' кг' +
+        (x.last.fat != null ? ', жир ' + kgf(x.last.fat) + ' %' : '') : (mine ? 'Взвешиваний с весов пока нет.' : '');
+      $('#scTest').textContent = x.testing ? 'Закончить проверку' : 'Проверить весы';
+      $('#scale .sctest').hidden = !x.testing;
+    }
+    const scErr = r => { const e = $('#scale .err'); e.hidden = !(r && r.ok === false); e.textContent = r && r.error || ''; };
+    for (const id of ['#scHeight', '#scYear', '#scSex']) $(id).addEventListener('input', () => { typed = true; });
+    H.scale().then(showScale); H.onScale(showScale);
+    $('#scOn').onchange = async () => { const r = await H.scaleSave({enabled: $('#scOn').checked}); scErr(r); };
+    $('#scHere').onclick = async () => scErr(await H.scaleSave({here: true}));
+    $('#scType').onchange = async () => scErr(await H.scaleSave({type: $('#scType').value}));
+    $('#scSave').onclick = async () => {
+      const r = await H.scaleSave({height: $('#scHeight').value, birthYear: $('#scYear').value, sex: $('#scSex').value});
+      scErr(r);
+      $('#scSaved').className = r.ok ? 'ok' : '';
+      $('#scSaved').textContent = r.ok ? 'Сохранено' : '';
+      if (r.ok) { typed = false; showScale(r); setTimeout(() => { $('#scSaved').textContent = ''; }, 1500); }
+    };
+    $('#scTest').onclick = async () => {
+      const on = !(sc && sc.testing);
+      if (on) { $('#scRows').innerHTML = ''; $('#scNow').textContent = '—'; $('#scHint').textContent = 'Встаньте на весы босиком. Проверка ничего не записывает.'; }
+      showScale(await H.scaleTest(on));
+    };
+    let lastKey = '';
+    H.onScalePacket(p => {
+      const what = p.removed ? 'сошли' : p.stable ? (p.impedance == null ? 'вес устоялся, меряю жир…' : 'вес и жир готовы') : 'взвешиваю…';
+      $('#scNow').textContent = kgf(p.kg) + ' кг' + (p.fat != null ? ' · жир ' + kgf(p.fat) + ' %' : '');
+      $('#scHint').textContent = p.removed ? 'Замер закончен. Можно встать ещё раз.' : what[0].toUpperCase() + what.slice(1);
+      const key = [p.kg, p.stable, p.removed, p.impedance].join('|');
+      const time = new Date(p.at).toLocaleTimeString('ru-RU');
+      if (key === lastKey && $('#scRows').firstChild) { $('#scRows').firstChild.firstChild.textContent = time; $('#scRows').firstChild.lastChild.textContent = p.rssi; return; }
+      lastKey = key;
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${esc(time)}</td><td>${esc(kgf(p.kg))}</td><td>${esc(what)}</td><td>${p.impedance ?? '—'}</td>` +
+        `<td>${p.fat != null ? esc(kgf(p.fat)) + ' %' : '—'}</td><td>${esc(p.rssi)}</td>`;
+      $('#scRows').prepend(tr);
+      while ($('#scRows').children.length > 30) $('#scRows').lastChild.remove();
+    });
+  }
 
   $('#folder').onclick = () => H.openDataFolder();
   $('#chfolder').onclick = () => H.changeDataFolder();   // приложение перезапустится с новой папкой

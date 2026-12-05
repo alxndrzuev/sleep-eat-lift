@@ -48,6 +48,8 @@
       "changelog.js",
       "whatsnew.js",
       "menu.js",
+      "scale.js",
+      "scalectl.js",
       "log.js",
       "CHANGELOG.md",
       "root_readme.md",
@@ -80,7 +82,16 @@
       "identity": "-",
       "category": "public.app-category.healthcare-fitness",
       "artifactName": "SEL-${version}-mac-${arch}.${ext}",
-      "hardenedRuntime": false
+      "hardenedRuntime": false,
+      "extraResources": [
+        {
+          "from": "native/build/selscale",
+          "to": "selscale"
+        }
+      ],
+      "extendInfo": {
+        "NSBluetoothAlwaysUsageDescription": "SEL слушает ваши весы, чтобы записывать вес и процент жира."
+      }
     },
     "win": {
       "target": [

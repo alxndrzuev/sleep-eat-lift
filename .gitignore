@@ -23,3 +23,6 @@
 
 # личное для Claude (цели, разборы) — только локально
 /CLAUDE.local.md
+
+# слушатель весов: собирается из desktop/native/selscale.swift (scripts/build_scale.js)
+/desktop/native/build/
