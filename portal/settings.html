@@ -50,6 +50,8 @@ textarea{width:100%;box-sizing:border-box;font:inherit;line-height:1.5;padding:8
 .plantext{white-space:pre-wrap;line-height:1.5;color:var(--text-secondary);padding:4px 0 8px}
 table.hist tr.past td{color:var(--text-secondary)}
 .form select{font:inherit;padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--surface-0,transparent);color:var(--text-primary)}
+.tabs{margin:0 0 16px}
+.tabs button{font-size:15px;padding:6px 16px}
 .sw{display:flex;gap:8px;align-items:center;cursor:pointer}
 .sctest{margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px}
 .sctest .big{font-size:28px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -65,6 +67,9 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
 <div id="outside" class="card" hidden><h2>Настройки есть только в приложении SEL</h2></div>
 
 <div id="app" hidden>
+  <div class="seg tabs" id="tabs"><button data-tab="general">Общие</button><button data-tab="integrations">Интеграции</button></div>
+
+  <div class="tab" data-tab="integrations" hidden>
   <div class="card" id="fatsecret">
     <h2>FatSecret</h2>
     <div class="desc">Питание и вес — из вашего дневника FatSecret. Нажмите «Подключить», войдите в FatSecret и разрешите доступ.</div>
@@ -89,19 +94,17 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
   <div class="card" id="scale" hidden>
     <h2>Весы</h2>
     <div class="desc">SEL на этом Mac сам слушает весы по Bluetooth и записывает вес и процент жира — приложение производителя
-      не нужно. Слышно, пока SEL открыт и Mac не спит; закрытый Mac взвешивание пропустит, но весы ещё какое-то время
-      повторяют последний замер — откройте Mac вскоре после весов. Записывается первое взвешивание за день.</div>
+      не нужно. Слышно, пока SEL открыт и Mac не спит; закрытый Mac взвешивание пропустит, но весы ещё около 20 минут
+      повторяют последний замер — откройте Mac за это время. Записывается первое взвешивание за день.</div>
     <div class="svc"><label class="sw"><input type="checkbox" id="scOn"> Записывать взвешивания в этот профиль</label><span class="state" id="scState"></span></div>
     <div class="svc" id="scElse" hidden><span class="muted" id="scElseText"></span><button class="btn plain" id="scHere">Перенести сюда</button></div>
     <div class="form">
       <label style="grid-column:span 2">Тип весов<select id="scType"></select></label>
-      <label>Рост, см<input id="scHeight" inputmode="numeric"></label>
-      <label>Год рождения<input id="scYear" inputmode="numeric"></label>
-      <label>Пол<select id="scSex"><option value="">—</option><option value="m">мужской</option><option value="f">женский</option></select></label>
     </div>
-    <div class="muted" style="font-size:12px;margin-top:6px">Рост, год рождения и пол нужны только для процента жира. Жир весы
-      меряют, если стоять босиком; домашние весы ошибаются на несколько процентов — смотрите на изменения.</div>
-    <div class="svc"><button class="btn" id="scSave">Сохранить</button><button class="btn plain" id="scTest">Проверить весы</button><span id="scSaved"></span></div>
+    <div class="muted" style="font-size:12px;margin-top:6px">Жир весы меряют, если стоять босиком; домашние весы ошибаются на
+      несколько процентов — смотрите на изменения.<span id="scPerson" hidden> Чтобы считать жир, укажите рост, год рождения и пол:
+      <a href="#general">«Общие» → «О себе»</a>.</span></div>
+    <div class="svc"><button class="btn plain" id="scTest">Проверить весы</button></div>
     <div class="muted" id="scLast" style="margin-top:8px"></div>
     <div class="sctest" hidden>
       <div class="big" id="scNow">—</div>
@@ -110,6 +113,19 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
         <tbody id="scRows"></tbody></table>
     </div>
     <div class="err" hidden></div>
+  </div>
+  </div>
+
+  <div class="tab" data-tab="general" hidden>
+  <div class="card" id="person">
+    <h2>О себе</h2>
+    <div class="desc">Нужно, чтобы считать процент жира по весам. Хранится в этом профиле<span id="personWho"></span>.</div>
+    <div class="form">
+      <label>Рост, см<input id="pHeight" inputmode="numeric"></label>
+      <label>Год рождения<input id="pYear" inputmode="numeric"></label>
+      <label>Пол<select id="pSex"><option value="">—</option><option value="m">мужской</option><option value="f">женский</option></select></label>
+    </div>
+    <div class="svc"><button class="btn" id="personSave">Сохранить</button><span id="personSaved"></span></div>
   </div>
 
   <div class="card">
@@ -195,6 +211,7 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
     <div id="about"></div>
     <div class="svc" style="margin-top:12px"><span id="version" class="muted"></span><a href="whatsnew.html">Что нового</a></div>
   </div>
+  </div>
 </div>
 </div>
 </div>
@@ -210,6 +227,16 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
   if (!window.health) { $('#outside').hidden = false; return; }
   $('#app').hidden = false;
   const H = window.health;
+  // вкладки: «Общие» и «Интеграции»; открытая — в адресе (#integrations), переживает перезагрузку страницы после сохранения
+  function tab(t) {
+    if (!['general', 'integrations'].includes(t)) t = 'general';
+    document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+    document.querySelectorAll('.tab').forEach(x => { x.hidden = x.dataset.tab !== t; });
+    if (location.hash.slice(1) !== t) history.replaceState(null, '', '#' + t);
+  }
+  document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => tab(b.dataset.tab));
+  window.addEventListener('hashchange', () => tab(location.hash.slice(1)));
+  tab(location.hash.slice(1));
   const when = iso => new Date(iso).toLocaleString('ru-RU', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
 
   function showService(name, s, all) {
@@ -245,6 +272,7 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
     $('#about').innerHTML = Nav.logo(48);
     $('#version').textContent = 'Версия ' + s.version;
     $('#datadir').textContent = s.dataDir || '';
+    $('#personWho').textContent = s.profile ? ' «' + s.profile.name + '»' : '';
     $('#sub').textContent = s.updating ? 'Обновляю данные…' : '';
   }
   function err(name, r) {
@@ -402,13 +430,24 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
   $('#suppAdd').onclick = async () => done('#suppSaved', await H.addSupplement({start: $('#sStart').value, name: $('#sName').value,
     dose: $('#sDose').value, timing: $('#sTiming').value, purpose: $('#sPurpose').value, note: $('#sNote').value}));
 
+  // о себе: рост, год рождения, пол — в профиле (для жира с весов)
+  if (H.person) {
+    H.person().then(p => { $('#pHeight').value = p.height ?? ''; $('#pYear').value = p.birthYear ?? ''; $('#pSex').value = p.sex || ''; });
+    $('#personSave').onclick = async () => {
+      const r = await H.savePerson({height: $('#pHeight').value, birthYear: $('#pYear').value, sex: $('#pSex').value});
+      $('#personSaved').className = r.ok ? 'ok' : 'err';
+      $('#personSaved').textContent = r.ok ? 'Сохранено' : r.error;
+      if (r.ok) setTimeout(() => { $('#personSaved').textContent = ''; }, 1500);
+    };
+  } else $('#person').hidden = true;
+
   // весы (только Mac): включить — пишут в этот профиль; проверка — живые замеры без записи
   if (H.scale) {
     const STATE = {on: 'слушаю', off: 'Bluetooth выключен', unsupported: 'Bluetooth недоступен', stopped: 'слушатель перезапускается',
       unauthorized: 'нет разрешения на Bluetooth: Системные настройки → Конфиденциальность и безопасность → Bluetooth → SEL',
       missing: 'слушателя весов нет в этой сборке'};
     const kgf = v => Number(v).toLocaleString('ru-RU', {minimumFractionDigits: 1, maximumFractionDigits: 2});
-    let sc = null, typed = false;
+    let sc = null;
     function showScale(x) {
       sc = x;
       $('#scale').hidden = !x.available;
@@ -422,29 +461,18 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
       $('#scElseText').textContent = x.enabled && !mine ? 'Сейчас весы записывают в профиль «' + x.profileName + '».' : '';
       $('#scType').innerHTML = x.types.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
       $('#scType').value = x.type;
-      if (!typed) {
-        $('#scHeight').value = x.person.height ?? '';
-        $('#scYear').value = x.person.birthYear ?? '';
-        $('#scSex').value = x.person.sex || '';
-      }
+      $('#scPerson').hidden = x.personReady;
       $('#scLast').textContent = x.last ? 'Последнее с весов: ' + fmt(x.last.date) + ' — ' + kgf(x.last.kg) + ' кг' +
         (x.last.fat != null ? ', жир ' + kgf(x.last.fat) + ' %' : '') : (mine ? 'Взвешиваний с весов пока нет.' : '');
       $('#scTest').textContent = x.testing ? 'Закончить проверку' : 'Проверить весы';
       $('#scale .sctest').hidden = !x.testing;
     }
     const scErr = r => { const e = $('#scale .err'); e.hidden = !(r && r.ok === false); e.textContent = r && r.error || ''; };
-    for (const id of ['#scHeight', '#scYear', '#scSex']) $(id).addEventListener('input', () => { typed = true; });
     H.scale().then(showScale); H.onScale(showScale);
     $('#scOn').onchange = async () => { const r = await H.scaleSave({enabled: $('#scOn').checked}); scErr(r); };
     $('#scHere').onclick = async () => scErr(await H.scaleSave({here: true}));
     $('#scType').onchange = async () => scErr(await H.scaleSave({type: $('#scType').value}));
-    $('#scSave').onclick = async () => {
-      const r = await H.scaleSave({height: $('#scHeight').value, birthYear: $('#scYear').value, sex: $('#scSex').value});
-      scErr(r);
-      $('#scSaved').className = r.ok ? 'ok' : '';
-      $('#scSaved').textContent = r.ok ? 'Сохранено' : '';
-      if (r.ok) { typed = false; showScale(r); setTimeout(() => { $('#scSaved').textContent = ''; }, 1500); }
-    };
+    window.addEventListener('pagehide', () => { if (sc && sc.testing) H.scaleTest(false); });   // ушли со страницы — проверка кончилась
     $('#scTest').onclick = async () => {
       const on = !(sc && sc.testing);
       if (on) { $('#scRows').innerHTML = ''; $('#scNow').textContent = '—'; $('#scHint').textContent = 'Встаньте на весы босиком. Проверка ничего не записывает.'; }

@@ -38,6 +38,9 @@ contextBridge.exposeInMainWorld('health', {
   whatsNewSeen: () => ipcRenderer.invoke('health:whatsNewSeen'),
   changelog: () => ipcRenderer.invoke('health:changelog'),
   onStatus: cb => ipcRenderer.on('health:status', (e, s) => cb(s)),
+  // о человеке (рост, год рождения, пол — для жира с весов): прочитать и сохранить в открытом профиле
+  person: () => ipcRenderer.invoke('health:person'),
+  savePerson: vals => ipcRenderer.invoke('health:personSave', vals),
   // весы (только Mac): состояние и настройки, сохранить, проверка (живые замеры, ничего не пишет)
   scale: () => ipcRenderer.invoke('health:scale'),
   scaleSave: vals => ipcRenderer.invoke('health:scaleSave', vals),

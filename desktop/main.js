@@ -168,9 +168,10 @@ function logSignIn(what, r) {
 
 // ---------- весы (только Mac; scale.js, scalectl.js, native/selscale) ----------
 // Настройки весов — про этот Mac, в настройках приложения (config.json → scale): включены, тип, профиль, куда писать (тот,
-// где включили), рост / год рождения / пол для жира, сдвиг часов весов. Слушатель работает, пока весы включены или идёт проверка.
+// где включили), сдвиг часов весов. Рост, год рождения и пол для жира — в профиле (profiles.person, «Настройки» → «Общие»).
+// Слушатель работает, пока весы включены или идёт проверка.
 const SCALE_BIN = app.isPackaged ? path.join(process.resourcesPath, 'selscale') : path.join(__dirname, 'native', 'build', 'selscale');
-const SCALE_DEF = {enabled: false, type: 'xiaomi-mibfs2', profile: null, height: null, birthYear: null, sex: null, offset: null};
+const SCALE_DEF = {enabled: false, type: 'xiaomi-mibfs2', profile: null, offset: null};
 let scaleMem = {};                               // проверочный запуск — настройки приложения не трогаем
 let scaleState = null, scaleTesting = false;
 const scaleCfg = () => Object.assign({}, SCALE_DEF, TEST ? scaleMem : datadir.readCfg(app.getPath('userData')).scale || {});
@@ -185,7 +186,7 @@ function scaleProfile(c = scaleCfg()) { return c.enabled && c.profile && ROOT &&
 const scaleRx = scale.createReceiver({offset: scaleCfg().offset, onOffset: o => saveScaleCfg({offset: o}), save: m => {
   const c = scaleCfg(), id = scaleProfile(c);
   if (!id) return;
-  const r = scale.record(profiles.dir(ROOT, id), m, {height: c.height, birthYear: c.birthYear, sex: c.sex});
+  const r = scale.record(profiles.dir(ROOT, id), m, profiles.person(ROOT, id));
   if (r.written) log.info('вес с весов записан', {profile: id, date: r.date});
   else if (r.why === 'far') log.info('вес с весов не записан: далеко от прежнего (кто-то другой?)', {profile: id, date: r.date});
   pushScale();
@@ -198,9 +199,10 @@ const scaleCtl = scalectl.create({bin: SCALE_BIN, log,
     if (!t || p.u !== t.uuid) return;
     const x = scaleRx.packet(p.d, p.at);
     if (!x || !scaleTesting || !win || win.isDestroyed()) return;
-    const age = c.birthYear ? p.at.getFullYear() - Number(c.birthYear) : null;
+    const who = scaleProfile(c) || PROFILE, pp = who ? profiles.person(ROOT, who) : {};   // проверка — по профилю весов или открытому
+    const age = pp.birthYear ? p.at.getFullYear() - pp.birthYear : null;
     win.webContents.send('health:scalePacket', {at: p.at.toISOString(), kg: x.kg, stable: x.stable, removed: x.removed,
-      impedance: x.impedance, fat: scale.fatPct({kg: x.kg, impedance: x.impedance, height: Number(c.height) || null, age, sex: c.sex}), rssi: p.r});
+      impedance: x.impedance, fat: scale.fatPct({kg: x.kg, impedance: x.impedance, height: pp.height, age, sex: pp.sex}), rssi: p.r});
   }});
 
 function syncScale() {
@@ -219,27 +221,16 @@ function scaleInfo() {
   return {available: process.platform === 'darwin', state: scaleState, testing: scaleTesting, enabled: !!id, type: c.type,
           types: Object.entries(scale.TYPES).map(([k, v]) => ({id: k, name: v.name})), profile: id,
           profileName: id ? (profiles.readMeta(ROOT, id) || {}).name || id : null, current: PROFILE,
-          person: {height: c.height, birthYear: c.birthYear, sex: c.sex}, last};
+          personReady: (pp => !!(pp.height && pp.birthYear && pp.sex))(profiles.person(ROOT, id || PROFILE)), last};
 }
 function pushScale() { if (win && !win.isDestroyed() && DATA) win.webContents.send('health:scale', scaleInfo()); }
 
-/** Сохранить из «Настроек»: включить (весы — в открытый профиль) / выключить, «перенести сюда», тип, рост, год рождения, пол. */
+/** Сохранить из «Настроек»: включить (весы — в открытый профиль) / выключить, «перенести сюда», тип. */
 function saveScale(v = {}) {
-  const patch = {}, year = new Date().getFullYear();
+  const patch = {};
   if ('enabled' in v) { patch.enabled = !!v.enabled; if (v.enabled) patch.profile = need() && PROFILE; }
   if (v.here) { need(); patch.profile = PROFILE; patch.enabled = true; }
   if ('type' in v) { if (!scale.TYPES[v.type]) throw new Error('Неизвестный тип весов'); patch.type = v.type; }
-  const num = (k, lo, hi, what) => {
-    if (!(k in v)) return;
-    const s = String(v[k] ?? '').trim();
-    if (s === '') { patch[k] = null; return; }
-    const n = Number(s.replace(',', '.'));
-    if (!Number.isFinite(n) || n < lo || n > hi) throw new Error(`${what}: от ${lo} до ${hi}`);
-    patch[k] = Math.round(n);
-  };
-  num('height', 100, 250, 'Рост, см');
-  num('birthYear', 1900, year, 'Год рождения');
-  if ('sex' in v) { if (!['m', 'f', '', null].includes(v.sex)) throw new Error('Пол: м или ж'); patch.sex = v.sex || null; }
   saveScaleCfg(patch);
   log.info('настройки весов сохранены', {profile: PROFILE, enabled: patch.enabled});
   syncScale(); pushScale();
@@ -452,6 +443,9 @@ function setupIpc() {
   ipc('health:whatsNew', () => news.show());
   ipc('health:whatsNewSeen', () => news.seen());
   ipc('health:changelog', () => news.history());
+  ipc('health:person', () => profiles.person(ROOT, PROFILE || ''));
+  ipc('health:personSave', v => answer(() => { const p = profiles.savePerson(ROOT, PROFILE || '', v || {});
+    log.info('рост, год рождения и пол сохранены', {profile: PROFILE}); pushScale(); return p; }));
   ipc('health:scale', () => scaleInfo());
   ipc('health:scaleSave', v => answer(() => saveScale(v || {})));
   ipc('health:scaleTest', on => { scaleTesting = !!on && process.platform === 'darwin'; syncScale(); pushScale(); return scaleInfo(); });
