@@ -5,7 +5,7 @@
 // HEALTH_CONNECT=fatsecret|whoop — сразу открыть вход сервиса (проверка до появления «Настроек»);
 // HEALTH_WHATSNEW=<версия> — показать окно «Что нового», как будто последней была эта версия (настройки не трогаются).
 // Журнал работы (log.js) — в папке logs рядом с папкой данных: запуск, профили, входы, обновления, ошибки окна и программы.
-const {app, BrowserWindow, protocol, net, shell, ipcMain, dialog, Menu, Tray, nativeImage} = require('electron');
+const {app, BrowserWindow, protocol, net, shell, ipcMain, dialog, Menu, Tray, nativeImage, ShareMenu, session} = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -29,6 +29,7 @@ const logLib = require('./log');
 const scale = require('./scale');
 const scalectl = require('./scalectl');
 const trayLib = require('./tray');
+const share = require('./share');
 
 const log = logLib.create();                     // до выбора папки данных строки ждут в памяти (log.setDir)
 process.on('uncaughtExceptionMonitor', e => log.crash('необработанная ошибка', e));
@@ -470,6 +471,9 @@ function openStart() {
 
 function setupIpc() {
   ipc('health:status', status);
+  // «Поделиться» PDF недели питания: печать в скрытом окне → меню «Поделиться» (Mac) / «Сохранить» (Windows)
+  ipc('health:sharePdf', (html, name) => answer(() => share.pdf({html, name, win, electron: {BrowserWindow, ShareMenu, dialog, session},
+    docs: app.getPath('documents')})));
   ipc('health:update', () => updateAll());
   ipc('health:connect', async s => {
     s = String(s);
@@ -646,10 +650,13 @@ function smoke() {
 log.info('запуск', {version: app.getVersion(), electron: process.versions.electron, os: `${process.platform} ${os.release()} ${process.arch}`,
                     packaged: app.isPackaged, test: TEST || undefined});
 app.on('child-process-gone', (e, d) => log.warn('служебный процесс завершился', {type: d.type, reason: d.reason, exitCode: d.exitCode}));
-app.on('before-quit', () => { quitting = true; log.info('выход'); });
+/** Временные PDF «Поделиться» — убрать (запуск и выход); не вышло — не мешает работе. */
+function cleanShared() { try { share.clean(); } catch (e) { log.warn('временные PDF не удалены', e); } }
+app.on('before-quit', () => { quitting = true; log.info('выход'); cleanShared(); });
 
 app.whenReady().then(async () => {
   app.setAboutPanelOptions(Object.assign({applicationVersion: app.getVersion()}, ABOUT));
+  cleanShared();
   setMenu();
   readyAt = Date.now();
   HIDDEN = LOGIN_OK && trayLib.startedAtLogin({platform: process.platform, argv: process.argv,

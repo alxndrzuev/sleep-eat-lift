@@ -51,6 +51,7 @@
       "scale.js",
       "scalectl.js",
       "tray.js",
+      "share.js",
       "tray/*.png",
       "log.js",
       "CHANGELOG.md",

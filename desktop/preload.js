@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld('health', {
   skipAdopt: () => ipcRenderer.invoke('health:profileSkipAdopt'),
   setWeight: (date, kg) => ipcRenderer.invoke('health:weight', date, kg),
   openExternal: url => ipcRenderer.invoke('health:external', url),
+  // «Поделиться» PDF (неделя питания): HTML отчёта и имя файла → {ok, saved?, canceled?} | {ok: false, error}
+  sharePdf: (html, name) => ipcRenderer.invoke('health:sharePdf', html, name),
   // «Что нового»: что показать в окне после обновления, «Понятно», вся история
   whatsNew: () => ipcRenderer.invoke('health:whatsNew'),
   whatsNewSeen: () => ipcRenderer.invoke('health:whatsNewSeen'),
