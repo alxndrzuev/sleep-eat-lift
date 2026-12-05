@@ -267,6 +267,35 @@ test('empty nutrition', {skip}, () => {
   has(data().page('nutrition.html'), 'Подключите FatSecret или Whoop');
 });
 
+test('nutrition: only weight (scale, no diary) — invite, not a broken page; first entry today — no NaN', {skip}, () => {
+  const d = data();
+  d.put('body.csv', [{date: '2026-11-20', weight_kg: '75.8', note: 'Весы'}]);
+  has(d.page('nutrition.html'), 'Подключите FatSecret или Whoop');
+  d.put('nutrition_daily.csv', [{date: '2026-11-21', kcal: '2100', protein: '120', fat: '60', carbs: '250'}]);
+  const dom = d.page('nutrition.html');
+  hasNot(dom, 'NaN');
+  hasNot(dom, 'Прошлый такой же период');
+  has(dom, 'Нет дней в периоде');
+});
+
+test('nutrition without a target: no «к цели», «цель не задана»', {skip}, () => {
+  const d = fatsecret(data());
+  d.put('targets.csv', []);
+  const dom = d.page('nutrition.html');
+  hasNot(dom, 'к цели');
+  has(dom, 'цель не задана');
+});
+
+
+test('dashboard: plan and supplements without any service — shown, not the «connect» page', {skip}, () => {
+  const d = data();
+  d.put('plans.csv', [{start: '2026-11-01', text: 'Ложиться до 23:30'}]);
+  d.put('supplements.csv', [{name: 'Магний', start: '2026-11-01'}]);
+  const dom = d.page('dashboard.html');
+  hasNot(dom, 'Подключите FatSecret или Whoop');
+  has(dom, 'Ложиться до 23:30');
+  has(dom, 'Магний');
+});
 
 test('escaped: supplements on the dashboard', {skip}, () => {
   const d = data();

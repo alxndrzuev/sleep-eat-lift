@@ -105,4 +105,4 @@ async function zonesMain(win, call) {
   console.log(`готово: ${fresh} новых, ${Math.round((Date.now() - t0) / 1000)} с`);
 }
 
-app.whenReady().then(main).catch(e => console.error(e)).finally(() => app.quit());
+app.whenReady().then(main).catch(e => { console.error(e); process.exitCode = 1; }).finally(() => app.exit(process.exitCode || 0));   // сбой — не «успех»

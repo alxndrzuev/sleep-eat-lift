@@ -259,7 +259,8 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
     const rf = box.querySelector('.refresh');
     if (rf) { rf.hidden = !v.connected; rf.disabled = all.updating; rf.textContent = all.updating ? 'Обновляю…' : 'Обновить данные'; }
     box.querySelector('.last').textContent = v.connected && v.lastUpdate ? 'обновлено ' + when(v.lastUpdate) : '';
-    const e = box.querySelector('.err'); e.hidden = !v.lastError; e.textContent = v.lastError || '';
+    const msg = v.lastError || authErr[name];                  // ошибка входа или кода — пока не начата новая попытка
+    const e = box.querySelector('.err'); e.hidden = !msg; e.textContent = msg || '';
   }
   function show(s) {
     showService('fatsecret', s.services.fatsecret, s);
@@ -284,8 +285,10 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
     $('#personWho').textContent = s.profile ? ' «' + s.profile.name + '»' : '';
     $('#sub').textContent = s.updating ? 'Обновляю данные…' : '';
   }
+  const authErr = {fatsecret: null, whoop: null};
   function err(name, r) {
-    if (r && !r.ok && r.error) { const e = $('#' + name + ' .err'); e.hidden = false; e.textContent = r.error; }
+    authErr[name] = r && !r.ok && r.error ? r.error : null;
+    if (authErr[name]) { const e = $('#' + name + ' .err'); e.hidden = false; e.textContent = authErr[name]; }
   }
   let codeBusy = false;                                         // идёт обмен кода FatSecret
   H.status().then(show); H.onStatus(show);
@@ -312,7 +315,7 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
   $('#fslinkbtn').onclick = async () => {
     if (!$('#fatsecret .fslink').hidden &&
         !confirm('Сделать новую ссылку?\n\nПрежняя перестанет работать — если человек уже получил её, отправьте ему новую.')) return;
-    $('#fatsecret .err').hidden = true;
+    $('#fatsecret .err').hidden = true; authErr.fatsecret = null;
     err('fatsecret', await H.fatsecretLink());
   };
   $('#fslinkcopy').onclick = async () => {
@@ -322,10 +325,20 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
   };
   $('#fslinkcancel').onclick = () => H.fatsecretLinkCancel();
 
-  // цели: текущие значения — из последних строк targets.csv и goal_weight.csv
-  const last = (rows, k) => rows.slice().sort((a, b) => (a[k] < b[k] ? -1 : 1)).pop();
-  const t = last(DATA.targets, 'start') || {}, g = last(DATA.goal_weight, 'date') || {};
-  for (const k of ['protein', 'fat', 'carbs']) $('#' + k).placeholder = t[k] != null ? t[k] : '—';
+  // цели: подсказки в полях — значения, действующие на выбранную дату (как их возьмёт сохранение: последняя строка
+  // targets.csv и goal_weight.csv не позже этой даты); пустое поле при сохранении = это значение
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const lastOn = (rows, k, ds) => rows.filter(r => r[k] <= ds).sort((a, b) => (a[k] < b[k] ? -1 : 1)).pop() || {};
+  let t = {};
+  const hint = v => v != null ? String(v).replace('.', ',') : '—';
+  function hints() {
+    const ds = $('#date').value || iso(new Date());
+    t = lastOn(DATA.targets, 'start', ds);
+    for (const k of ['protein', 'fat', 'carbs']) $('#' + k).placeholder = hint(t[k]);
+    for (const [id, col] of [['sleep', 'sleep_h'], ['strength', 'strength_wk'], ['cardio', 'cardio_wk']]) $('#' + id).placeholder = hint(t[col]);
+    $('#goalWeight').placeholder = hint(lastOn(DATA.goal_weight, 'date', ds).goal_weight_kg);
+    calc();
+  }
   // калории = 4·Б + 9·Ж + 4·У; пустое поле — значение действующей цели (подсказка в поле)
   const val = k => { const v = $('#' + k).value.trim().replace(',', '.'); return v !== '' ? Number(v) : (t[k] != null ? Number(t[k]) : NaN); };
   function calc() {
@@ -334,13 +347,10 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
     $('#kcal').placeholder = Number.isFinite(k) ? '' : 'введите Б, Ж и У';
   }
   for (const k of ['protein', 'fat', 'carbs']) $('#' + k).addEventListener('input', calc);
-  calc();
-  $('#goalWeight').placeholder = g.goal_weight_kg != null ? g.goal_weight_kg : '—';
-  for (const [id, col] of [['sleep', 'sleep_h'], ['strength', 'strength_wk'], ['cardio', 'cardio_wk']])
-    $('#' + id).placeholder = (DATA.goals || {})[col] != null ? String(DATA.goals[col]).replace('.', ',') : '—';   // действующая цель
-  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   $('#date').value = $('#date').max = iso(new Date());
   $('#date').min = '2000-01-01';
+  $('#date').addEventListener('change', hints);
+  hints();
   const TODAY = iso(new Date());
   for (const id of ['#planDate', '#sStart']) { $(id).value = $(id).max = TODAY; $(id).min = '2000-01-01'; }
 

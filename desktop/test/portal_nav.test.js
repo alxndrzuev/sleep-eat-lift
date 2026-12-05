@@ -14,8 +14,14 @@ test('all services, outside the app', () => {
 });
 
 test('FatSecret only, in the app', () => {
-  assert.deepStrictEqual(hrefs({nutrition: [], weight: [1], whoop_daily: []}, true),
+  assert.deepStrictEqual(hrefs({nutrition: [1], weight: [1], whoop_daily: []}, true),
     ['dashboard.html', 'nutrition.html', 'photos.html', 'settings.html']);
+  assert.deepStrictEqual(hrefs({nutrition: [], food_targets: [1], weight: [], whoop_daily: []}, true),
+    ['dashboard.html', 'nutrition.html', 'photos.html', 'settings.html'], 'только цели по питанию — страница есть');
+});
+
+test('only weight (scale, no diary) — no «Питание»: the page would have nothing to show', () => {
+  assert.deepStrictEqual(hrefs({nutrition: [], weight: [1], whoop_daily: []}, true), ['dashboard.html', 'photos.html', 'settings.html']);
 });
 
 test('Whoop only, in the app', () => {

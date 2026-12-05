@@ -22,21 +22,26 @@ const datadir = require('../desktop/datadir');
 const MODEL = 'gpt-6.2-astra';     // самая сильная модель подписки (codex debug models)
 const EFFORT = 'max';
 
-/** Аргумент командной строки → {from, to}. */
+/** Аргумент командной строки → {from, to} (диапазон) или {to, single: true} (ровно один коммит — и корневой, и слияние). */
 function parseRange(arg) {
   if (!arg) return {from: 'origin/main', to: 'HEAD'};
   const m = /^(.+?)\.\.\.?(.+)$/.exec(arg);
-  return m ? {from: m[1], to: m[2]} : {from: `${arg}~1`, to: arg};
+  return m ? {from: m[1], to: m[2]} : {to: arg, single: true};
 }
 
-/** Указания ревьюеру. shas — коммиты from..to от старого к новому, посчитанные в исходном репозитории: в клоне может не
- *  быть from (после переписанной истории старый origin/main есть только в refs/remotes, а их клон не берёт). */
-function prompt({from, to, shas}) {
+const DONE = 'РЕВЬЮ ВЫПОЛНЕНО', FAIL = 'РЕВЬЮ НЕ ВЫПОЛНЕНО';
+/** Ответ ревьюера засчитан: последняя строка — ровно DONE, и нигде нет FAIL. */
+const completed = text => !text.includes(FAIL) && text.trim().split('\n').pop().trim() === DONE;
+
+/** Указания ревьюеру. shas — коммиты от старого к новому, посчитанные в исходном репозитории: в клоне может не быть from
+ *  (после переписанной истории старый origin/main есть только в refs/remotes). merges — {хеш слияния: файл с его патчем}:
+ *  git show --remerge-diff пишет во время работы в .git/objects, а песочница Codex — только чтение, поэтому патч готовим заранее. */
+function prompt({shas, merges = {}}) {
   return [
-    `Ты — ревьюер кода. Проверь изменения в коммитах ${from}..${to} этого репозитория — их ${shas.length}, от старого к новому:`,
-    ...shas,
-    'Смотри патч каждого коммита: git show <хеш>, у слияний — git show --remerge-diff <хеш> (в GitHub уйдут все, не только итог).',
-    'Если какой-то коммит открыть не удалось — начни ответ со строки «РЕВЬЮ НЕ ВЫПОЛНЕНО» и объясни почему.',
+    `Ты — ревьюер кода. Проверь изменения в коммитах этого репозитория — их ${shas.length}, от старого к новому:`,
+    ...shas.map(h => merges[h] ? `${h} — слияние, его патч (что внесло само слияние) — в файле ${merges[h]}` : h),
+    'Смотри патч каждого коммита: git show <хеш>; у слияний — файл из списка (в GitHub уйдут все коммиты, не только итог).',
+    `Если какой-то коммит или файл открыть не удалось — напиши «${FAIL}» и объясни почему.`,
     'Правила проекта — CLAUDE.md и README.md в корне; смотри окружающий код, а не только diff.',
     '',
     'Ищи то, что реально сломается:',
@@ -53,14 +58,18 @@ function prompt({from, to, shas}) {
     'Ответ — по-русски, Markdown. Список замечаний от важного к мелкому; у каждого: важность (критично / важно / мелочь),',
     'файл:строка, что не так, при каком сценарии проявится, как исправить. Замечаний нет — так и напиши.',
     'В конце — одной строкой общий вывод.',
+    `Самая последняя строка ответа, только если ты посмотрел все коммиты, — ровно «${DONE}».`,
   ].join('\n');
 }
 
-/** Что закрыть для чтения командам Codex: домашняя папка целиком, внешние диски (там бывают копии Time Machine) и папка
- *  данных SEL, где бы она ни была. */
-function closed(home = os.homedir(), data = (() => { try { return datadir.configured(); } catch { return null; } })()) {
+/** Что закрыть для чтения командам Codex: домашняя папка целиком, внешние диски (там бывают копии Time Machine), сам
+ *  проект (в нём secrets/, CLAUDE.local.md, photo-bench-own/), папка данных SEL и журнал работы рядом с ней (logs/) —
+ *  где бы они ни были. */
+function closed(home = os.homedir(), data = (() => { try { return datadir.configured(); } catch { return null; } })(), root = ROOT) {
+  const real = p => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
   const out = [home, '/Volumes'];
-  if (data && !out.some(d => data === d || data.startsWith(d + path.sep))) out.push(data);
+  const add = p => { if (p && !out.some(d => p === d || p.startsWith(d + path.sep))) out.push(p); };
+  for (const p of [root, data, data && path.join(path.dirname(data), 'logs')]) { if (p) { add(path.resolve(p)); add(real(p)); } }
   return out;
 }
 
@@ -83,7 +92,7 @@ const cleanGitEnv = (env = process.env) => Object.fromEntries(Object.entries(env
 /** Каких коммитов из shas нет в репозитории repo. */
 const missing = (repo, shas) => shas.filter(h => spawnSync('git', ['cat-file', '-e', `${h}^{commit}`], {cwd: repo, env: cleanGitEnv()}).status !== 0);
 
-const git = (...a) => execFileSync('git', a, {cwd: ROOT, encoding: 'utf8'}).trim();
+const git = (...a) => execFileSync('git', a, {cwd: ROOT, encoding: 'utf8', env: cleanGitEnv()}).trim();
 
 function main() {
   const range = parseRange(process.argv[2]);
@@ -94,28 +103,38 @@ function main() {
   const v = spawnSync('codex', ['--version']);
   if (v.error || v.status !== 0) { console.error('Нет codex: brew install codex, потом codex login'); return 1; }
 
+  const name = range.single ? range.to : `${range.from}..${range.to}`;
   let from, to;
-  try { from = git('rev-parse', '--verify', `${range.from}^{commit}`); to = git('rev-parse', '--verify', `${range.to}^{commit}`); }
-  catch { console.error(`Нет такого коммита: ${range.from}..${range.to}`); return 1; }
-  const log = git('log', '--oneline', `${from}..${to}`);
-  if (!log) { console.log(`Нечего проверять: в ${range.from}..${range.to} нет коммитов.`); return 0; }
-  const shas = git('rev-list', '--reverse', `${from}..${to}`).split('\n');
+  try { to = git('rev-parse', '--verify', `${range.to}^{commit}`); if (!range.single) from = git('rev-parse', '--verify', `${range.from}^{commit}`); }
+  catch { console.error(`Нет такого коммита: ${name}`); return 1; }
+  const log = range.single ? git('log', '-1', '--oneline', to) : git('log', '--oneline', `${from}..${to}`);
+  if (!log) { console.log(`Нечего проверять: в ${name} нет коммитов.`); return 0; }
+  const shas = range.single ? [to] : git('rev-list', '--reverse', `${from}..${to}`).split('\n');
   if (git('status', '--porcelain')) console.log('Внимание: незакоммиченные правки в ревью не попадут.\n');
-  console.log(`Ревью Codex: ${range.from}..${range.to}\n${log}\n`);
+  console.log(`Ревью Codex: ${name}\n${log}\n`);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sel-codex-review-'));
   try {
-    const repo = path.join(tmp, 'repo'), out = path.join(tmp, 'review.md');
-    // file:// — копируются только объекты из коммитов, без брошенного в индексе
-    execFileSync('git', ['clone', '-q', '--no-local', '--no-checkout', `file://${ROOT}`, repo], {env: cleanGitEnv()});
-    execFileSync('git', ['checkout', '-q', '--detach', to], {cwd: repo, env: cleanGitEnv()});
+    const repo = path.join(tmp, 'repo'), out = path.join(tmp, 'review.md'), env = cleanGitEnv();
+    // только to и его предки (file:// — объекты из коммитов, без брошенного в индексе), без других веток и тегов проекта
+    execFileSync('git', ['init', '-q', repo], {env});
+    execFileSync('git', ['fetch', '-q', '--no-tags', `file://${ROOT}`, to], {cwd: repo, env});
+    execFileSync('git', ['checkout', '-q', '--detach', to], {cwd: repo, env});
     const lost = missing(repo, shas);
     if (lost.length) { console.error(`В клоне нет коммитов: ${lost.join(' ')} — ревью не выполнено`); return 1; }
+    // патчи слияний — до песочницы (см. prompt); не получился — ревью не выполнено
+    const merges = {};
+    for (const h of shas) {
+      if (execFileSync('git', ['rev-list', '--parents', '-n', '1', h], {cwd: repo, env, encoding: 'utf8'}).trim().split(' ').length < 3) continue;
+      const r = spawnSync('git', ['show', '--remerge-diff', h], {cwd: repo, env, encoding: 'utf8', maxBuffer: 1 << 28});
+      if (r.status !== 0) { console.error(`Не получился патч слияния ${h}: ${(r.stderr || '').trim()} — ревью не выполнено`); return 1; }
+      fs.writeFileSync(merges[h] = path.join(tmp, `merge-${h.slice(0, 12)}.diff`), r.stdout);
+    }
     // в указаниях — хеши: в клоне свои HEAD и origin, имена из этого репозитория там значат другое
-    const r = spawnSync('codex', codexArgs(out), {cwd: repo, env: codexEnv(tmp), input: prompt({from, to, shas}),
+    const r = spawnSync('codex', codexArgs(out), {cwd: repo, env: codexEnv(tmp), input: prompt({shas, merges}),
                                                    encoding: 'utf8', maxBuffer: 1 << 28});
     const text = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').trim() : '';
-    if (r.status !== 0 || !text || /^РЕВЬЮ НЕ ВЫПОЛНЕНО/m.test(text)) {
+    if (r.status !== 0 || !text || !completed(text)) {
       console.error(`Codex не справился (код ${r.status}). Вывод:\n${(text || r.stderr || r.stdout || '').trim().split('\n').slice(-30).join('\n')}`);
       return 1;
     }
@@ -126,5 +145,5 @@ function main() {
   }
 }
 
-module.exports = {parseRange, prompt, codexArgs, codexEnv, closed, cleanGitEnv, missing};
+module.exports = {parseRange, prompt, completed, codexArgs, codexEnv, closed, cleanGitEnv, missing, DONE, FAIL};
 if (require.main === module) process.exitCode = main();

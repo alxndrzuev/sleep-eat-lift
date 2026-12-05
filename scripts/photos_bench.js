@@ -143,7 +143,8 @@ function runBench(file, cfg) {
     fs.writeFileSync(file, JSON.stringify(cfg));
     const electron = require(path.join(ROOT, 'desktop', 'node_modules', 'electron'));
     const r = spawnSync(electron, [path.join(ROOT, 'desktop', 'bench', 'photos_detect.js'), file], {stdio: 'inherit'});
-    return r.status || 0;
+    if (r.error || r.status === null) { console.error('Прогон не завершился: ' + (r.error ? r.error.message : 'сигнал ' + r.signal)); return 1; }
+    return r.status;
   } finally { fs.rmSync(file, {force: true}); }
 }
 

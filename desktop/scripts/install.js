@@ -18,8 +18,15 @@ const APP = path.join(DEST, NAME + '.app');
 const fail = msg => { console.error(msg); process.exit(1); };
 const osa = s => spawnSync('osascript', ['-e', s], {encoding: 'utf8'}).stdout.trim();
 const running = () => osa(`application id "${ID}" is running`) === 'true';
+/** Bundle id приложения по его Info.plist, нет или не читается — null. */
+const bundleId = app => {
+  const r = spawnSync('plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', path.join(app, 'Contents', 'Info.plist')], {encoding: 'utf8'});
+  return r.status === 0 ? r.stdout.trim() : null;
+};
 
 if (!fs.existsSync(ZIP)) fail(`Нет сборки ${ZIP} — сначала npm run dist:mac`);
+const other = fs.existsSync(APP) && bundleId(APP);
+if (other && other !== ID) fail(`${APP} — другое приложение (${other}), не SEL: уберите или переименуйте его сами`);
 
 if (LAUNCH && running()) {                                   // закрыть старое: вежливо, через 10 с — принудительно
   osa(`tell application id "${ID}" to quit`);
@@ -32,13 +39,20 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'health-install-'));
 try {
   execFileSync('ditto', ['-x', '-k', ZIP, tmp]);
   if (!fs.existsSync(path.join(tmp, NAME + '.app'))) fail(`В ${path.basename(ZIP)} нет ${NAME}.app`);
-  fs.rmSync(APP, {recursive: true, force: true});
-  execFileSync('ditto', [path.join(tmp, NAME + '.app'), APP]);
+  // новое — сначала копией рядом; рабочее приложение убирается, только когда копия готова (кончилось место — старое на месте)
+  const next = `${APP}.new-${process.pid}`, prev = `${APP}.old-${process.pid}`;
+  try {
+    execFileSync('ditto', [path.join(tmp, NAME + '.app'), next]);
+    if (fs.existsSync(APP)) fs.renameSync(APP, prev);
+    try { fs.renameSync(next, APP); } catch (e) { if (fs.existsSync(prev)) fs.renameSync(prev, APP); throw e; }
+    fs.rmSync(prev, {recursive: true, force: true});
+  } finally { fs.rmSync(next, {recursive: true, force: true}); }
 } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
 console.log(`Установлено: ${APP} (${VERSION})`);
-if (fs.existsSync(path.join(DEST, OLD + '.app'))) {
-  fs.rmSync(path.join(DEST, OLD + '.app'), {recursive: true, force: true});
-  console.log(`Удалено прежнее ${OLD}.app`);
+const oldApp = path.join(DEST, OLD + '.app');
+if (fs.existsSync(oldApp)) {
+  if (bundleId(oldApp) === ID) { fs.rmSync(oldApp, {recursive: true, force: true}); console.log(`Удалено прежнее ${OLD}.app`); }
+  else console.log(`${OLD}.app — не прежняя версия SEL (другой bundle id), не трогаю`);
 }
 
 if (LAUNCH) { execFileSync('open', [APP]); console.log('Открыто — проверяйте'); }
