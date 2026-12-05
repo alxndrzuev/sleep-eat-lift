@@ -216,7 +216,7 @@ test('«Запуск» в «Общих»: автозапуск, подсказк
 test('«Настройки»: подсказки целей — на выбранную дату; ошибка кода FatSecret не стирается обновлением статуса', () => {
   const s = source('settings.html');
   assert.ok(s.includes("$('#date').addEventListener('change', hints)"), 'смена даты пересчитывает подсказки и калории');
-  assert.ok(s.includes("lastOn(DATA.targets, 'start', ds)"), 'как сохранение: последняя строка не позже даты');
+  assert.ok(s.includes("DATA.targets.filter(r => r.start <= ds)"), 'как сохранение: по каждой колонке — последнее значение не позже даты');
   assert.ok(!s.includes('DATA.goals || {})[col]'), 'не цели на сегодня');
   assert.ok(s.includes('v.lastError || authErr[name]'), 'show() держит ошибку входа');
 });

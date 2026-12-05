@@ -111,7 +111,10 @@ function toRows(cycles, recoveries, sleeps, workouts) {
   const sl = Object.fromEntries(sleeps.filter(x => !x.nap && x.cycle_id != null).map(x => [x.cycle_id, x]));
   const daily = {};
   for (const c of cycles) {
-    const day = new Date(local(c.start, c.timezone_offset || '+00:00').ms + 8 * 3600000).toISOString().slice(0, 10);
+    // день — дата, когда проснулись после основного сна цикла; сна нет (или не закончился) — начало цикла + 8 ч
+    const sn = sl[c.id];
+    const day = sn && sn.end ? local(sn.end, sn.timezone_offset || c.timezone_offset || '+00:00').date
+      : new Date(local(c.start, c.timezone_offset || '+00:00').ms + 8 * 3600000).toISOString().slice(0, 10);
     const row = {}, sc = c.score || {};
     if (c.score_state === 'SCORED') Object.assign(row, {strain: r1(sc.strain), kcal: sc.kilojoule ? pyRound(sc.kilojoule / 4.184) : null});
     if (c.step_count != null) row.steps = Math.trunc(c.step_count);
@@ -138,7 +141,7 @@ function toRows(cycles, recoveries, sleeps, workouts) {
     if (w.score_state !== 'SCORED') continue;
     const t0 = local(w.start, w.timezone_offset || '+00:00'), t1 = local(w.end, w.timezone_offset || '+00:00');
     const q = w.score, z = q.zone_durations || {};
-    const row = {date: t0.date, start: t0.dt, sport: w.sport_name || w.sport_id, duration_min: pyRound((t1.ms - t0.ms) / 60000),
+    const row = {date: t0.date, start: t0.dt, sport: w.sport_name || w.sport_id, duration_min: Math.floor((t1.ms - t0.ms) / 60000),   // полные минуты: 19:40 — 19, не кардио (порог 20)
                  strain: r1(q.strain), avg_hr: q.average_heart_rate ?? null, max_hr: q.max_heart_rate ?? null,
                  kcal: q.kilojoule ? pyRound(q.kilojoule / 4.184) : null};
     names.forEach((n, i) => { const v = z[`zone_${n}_milli`]; row[`z${i}_min`] = v == null ? null : pyRound(v / 60000, 1); });

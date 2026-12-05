@@ -53,11 +53,20 @@ var Dataset = (function () {
     return g;
   }
 
-  /** Строки целей по питанию: только с КБЖУ, по дате; повтор тех же КБЖУ (поменяли сон или тренировки) — не новая цель. */
+  /** Цели по питанию по датам: строка с любым из КБЖУ — новая цель, пустые поля — из действовавшей (поменяли только
+      белок — жиры и углеводы прежние); калорий в строке нет, а БЖУ поменялись — 4·Б + 9·Ж + 4·У. Повтор тех же КБЖУ —
+      не новая цель. */
   function foodTargets(rows) {
-    const same = (a, b) => FOOD_COLS.every(c => a[c] === b[c]);
-    return rows.filter(r => r.start && FOOD_COLS.some(c => r[c] != null)).sort((a, b) => (a.start < b.start ? -1 : 1))
-      .reduce((out, r) => { if (!out.length || !same(out[out.length - 1], r)) out.push(r); return out; }, []);
+    const same = (a, b) => FOOD_COLS.every(c => a[c] === b[c]), MAC = ["protein", "fat", "carbs"];
+    const eff = {kcal: null, protein: null, fat: null, carbs: null}, out = [];
+    for (const r of rows.filter(r => r.start && FOOD_COLS.some(c => r[c] != null)).sort((a, b) => (a.start < b.start ? -1 : 1))) {
+      for (const c of FOOD_COLS) if (r[c] != null) eff[c] = r[c];
+      if (r.kcal == null && MAC.some(c => r[c] != null) && MAC.every(c => eff[c] != null))
+        eff.kcal = Math.round(4 * eff.protein + 9 * eff.fat + 4 * eff.carbs);
+      const t = Object.assign({}, r, eff);
+      if (!out.length || !same(out[out.length - 1], t)) out.push(t);
+    }
+    return out;
   }
 
   /** Строка таблицы с колонкой start, действующая на день ds (последняя с start ≤ ds), или null. */
