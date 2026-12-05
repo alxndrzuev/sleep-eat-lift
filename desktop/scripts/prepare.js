@@ -1,4 +1,4 @@
-// Перед сборкой: у версии есть заметки в CHANGELOG.md; ключи приложений → desktop/<сервис>_app.json (только поля ключа приложения; файлы не в git).
+// Перед сборкой (node scripts/prepare.js mac|win): у версии есть заметки в CHANGELOG.md; ключи приложений → desktop/<сервис>_app.json (только поля ключа приложения; файлы не в git).
 // Ключи — из secrets/ в корне репозитория (не в git): fatsecret_app.json обязателен; whoop_app.json нет — сборка без Whoop
 // (в «Настройках»: «нет ключа в этой сборке»).
 const fs = require('node:fs');
@@ -25,5 +25,6 @@ if (wk.client_id && wk.client_secret) {
   console.log('Ключи: FatSecret, Whoop');
 } else console.log('Ключи: FatSecret (Whoop — не заполнен secrets/whoop_app.json, сборка без Whoop)');
 
-// слушатель весов (только Mac) — в Contents/Resources/selscale (package.json → build.mac.extraResources)
-require('./build_scale').build();
+// слушатель весов (только Mac) — в Contents/Resources/selscale (package.json → build.mac.extraResources); в exe его нет
+if (process.argv[2] === 'mac') require('./build_scale').build();
+else if (process.argv[2] !== 'win') { console.error('Использование: node scripts/prepare.js mac|win'); process.exit(1); }

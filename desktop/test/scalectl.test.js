@@ -24,11 +24,11 @@ test('lines from stdout: state and packets, split chunks glued, junk skipped', (
   ctl.start();                                                   // второй раз — тот же процесс
   assert.strictEqual(made.length, 1);
   const out = made[0].c.stdout;
-  out.emit('data', Buffer.from('{"t":"state","v":"on"}\n{"t":"adv","u":"181B","d":"02a6e4'));
+  out.emit('data', Buffer.from('{"t":"state","v":"on"}\n{"t":"adv","u":"181B","p":"DEV-1","d":"02a6e4'));
   out.emit('data', Buffer.from('0701010a0012f401803e","r":-67}\nnot json\n'));
   assert.deepStrictEqual(states, ['on']);
   assert.strictEqual(packets.length, 1);
-  assert.deepStrictEqual({u: packets[0].u, d: packets[0].d, r: packets[0].r}, {u: '181B', d: '02a6e40701010a0012f401803e', r: -67});
+  assert.deepStrictEqual({u: packets[0].u, p: packets[0].p, d: packets[0].d, r: packets[0].r}, {u: '181B', p: 'DEV-1', d: '02a6e40701010a0012f401803e', r: -67});
   assert.ok(packets[0].at instanceof Date);
 });
 

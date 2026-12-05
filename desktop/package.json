@@ -9,12 +9,13 @@
   },
   "main": "main.js",
   "scripts": {
+    "prestart": "node scripts/build_scale.js --if-stale",
     "start": "electron .",
     "test": "node --test test/",
     "release": "node scripts/release.js",
-    "dist:mac": "node scripts/prepare.js && electron-builder --mac -c.directories.output=\"$HOME/Library/Caches/sleep-eat-lift-build\" && node scripts/collect.js mac",
+    "dist:mac": "node scripts/prepare.js mac && electron-builder --mac -c.directories.output=\"$HOME/Library/Caches/sleep-eat-lift-build\" && node scripts/collect.js mac",
     "app:mac": "npm run dist:mac && node scripts/install.js",
-    "dist:win": "node scripts/prepare.js && electron-builder --win -c.directories.output=\"$HOME/Library/Caches/sleep-eat-lift-build\" && node scripts/collect.js win"
+    "dist:win": "node scripts/prepare.js win && electron-builder --win -c.directories.output=\"$HOME/Library/Caches/sleep-eat-lift-build\" && node scripts/collect.js win"
   },
   "devDependencies": {
     "electron": "^45.4.1",

@@ -87,7 +87,7 @@ dist/                    ← собранные приложения (не в gi
   `settings.js`, `photosfs.js`, `secrets.js` (токены дописываются, ключи приложений не трогаются), `keys.js`, `datadir.js`, `preload.js`,
   `changelog.js` (разбор CHANGELOG.md, версии, выпуск), `whatsnew.js` (что показать после обновления), `log.js` (журнал работы),
   `scale.js` (весы Xiaomi: разбор пакетов, жир, запись в body.csv), `scalectl.js` + `native/selscale.swift` (слушатель Bluetooth,
-  только Mac; собирает `scripts/build_scale.js` из prepare.js; настройки весов — config.json → scale; дизайн — specs/2026-12-05-scale-design.md),
+  только Mac; собирает `scripts/build_scale.js` — из prepare.js при сборке Mac и перед `npm start`; настройки весов — config.json → scale; дизайн — specs/2026-12-05-scale-design.md),
   `tray.js` (меню трея, автозапуск при входе; значки — `desktop/tray/`, исходник — `docs/logo/sel-tray.svg`, отрисовка —
   `scripts/tray_icon.js`; дизайн — specs/2026-12-05-tray-design.md),
   `data_readme.md` (README папки данных — описание файлов для LLM; меняется схема — правим и его)

@@ -183,7 +183,7 @@ function logSignIn(what, r) {
 // где включили), сдвиг часов весов. Рост, год рождения и пол для жира — в профиле (profiles.person, «Настройки» → «Общие»).
 // Слушатель работает, пока весы включены или идёт проверка.
 const SCALE_BIN = app.isPackaged ? path.join(process.resourcesPath, 'selscale') : path.join(__dirname, 'native', 'build', 'selscale');
-const SCALE_DEF = {enabled: false, type: 'xiaomi-mibfs2', profile: null, offset: null};
+const SCALE_DEF = {enabled: false, type: 'xiaomi-mibfs2', profile: null, offset: null, device: null, offsets: {}};
 let scaleMem = {};                               // проверочный запуск — настройки приложения не трогаем
 let scaleState = null, scaleTesting = false;
 const scaleCfg = () => Object.assign({}, SCALE_DEF, TEST ? scaleMem : datadir.readCfg(app.getPath('userData')).scale || {});
@@ -198,24 +198,42 @@ function scaleProfile(c = scaleCfg()) {
   return c.enabled && c.profile && ROOT && (!c.root || c.root === ROOT) && profiles.readMeta(ROOT, c.profile) ? c.profile : null;
 }
 
-const scaleRx = scale.createReceiver({offset: scaleCfg().offset, onOffset: o => saveScaleCfg({offset: o}), save: m => {
+// Весы одной модели рядом (у соседей) шлют пакеты той же службы: различаем их по устройству (p от selscale). У каждых —
+// свой приём и свой сдвиг часов; пишут только «свои» весы — c.device, привязка к первым, с которых пришёл замер после
+// включения (выключить и включить — привязаться заново).
+const scaleRxs = new Map();
+function scaleRx(dev) {
+  if (!scaleRxs.has(dev)) {
+    const c = scaleCfg(), own = !c.device || c.device === dev;
+    scaleRxs.set(dev, scale.createReceiver({offset: (c.offsets || {})[dev] ?? (own ? c.offset : null),
+      onOffset: o => saveScaleCfg({offsets: Object.assign({}, scaleCfg().offsets, {[dev]: o})}),
+      save: m => scaleSave(m, dev)}));
+  }
+  return scaleRxs.get(dev);
+}
+function scaleSave(m, dev) {
   if (scaleTesting) return;                       // «Проверить весы» ничего не записывает (и после проверки повтор не запишет)
   const c = scaleCfg(), id = scaleProfile(c);
   if (!id) return;
+  const own = scale.ownDevice(c.device, dev);
+  if (!own.write) { log.info('замер с других весов рядом — не записан', {profile: id}); return; }
+  if (own.bind) { saveScaleCfg({device: dev}); log.info('весы привязаны к устройству', {profile: id}); }
   let r;
   try { r = scale.record(profiles.dir(ROOT, id), m, profiles.person(ROOT, id)); }
   catch (e) { log.warn('вес с весов не записан: ошибка', {profile: id, error: e.message}); pushScale(); throw e; }   // повтор пакета — ещё попытка
   if (r.written) log.info('вес с весов записан', {profile: id});               // без даты и веса: в журнал — не данные
   else if (r.why === 'far') log.info('вес с весов не записан: далеко от прежнего (кто-то другой?)', {profile: id});
   pushScale();
-}});
+}
 
 const scaleCtl = scalectl.create({bin: SCALE_BIN, log,
   onState: v => { if (v !== scaleState) { scaleState = v; log.info('весы: ' + v); pushScale(); } },
   onPacket: p => {
     const c = scaleCfg(), t = scale.TYPES[c.type];
     if (!t || p.u !== t.uuid) return;
-    const x = scaleRx.packet(p.d, p.at);
+    let x;
+    try { x = scaleRx(p.p || '?').packet(p.d, p.at); }
+    catch (e) { return; }                          // запись не удалась — уже в журнале; повтор пакета — ещё попытка
     if (!x || !scaleTesting || !win || win.isDestroyed()) return;
     const who = scaleProfile(c) || PROFILE, pp = who ? profiles.person(ROOT, who) : {};   // проверка — по профилю весов или открытому
     const age = pp.birthYear ? p.at.getFullYear() - pp.birthYear : null;
@@ -246,7 +264,7 @@ function pushScale() { if (win && !win.isDestroyed() && DATA) win.webContents.se
 /** Сохранить из «Настроек»: включить (весы — в открытый профиль) / выключить, «перенести сюда», тип. */
 function saveScale(v = {}) {
   const patch = {};
-  if ('enabled' in v) { patch.enabled = !!v.enabled; if (v.enabled) Object.assign(patch, {profile: need() && PROFILE, root: ROOT}); }
+  if ('enabled' in v) { patch.enabled = !!v.enabled; if (v.enabled) Object.assign(patch, {profile: need() && PROFILE, root: ROOT, device: null}); }
   if (v.here) { need(); Object.assign(patch, {profile: PROFILE, root: ROOT, enabled: true}); }
   if ('type' in v) { if (!scale.TYPES[v.type]) throw new Error('Неизвестный тип весов'); patch.type = v.type; }
   saveScaleCfg(patch);
