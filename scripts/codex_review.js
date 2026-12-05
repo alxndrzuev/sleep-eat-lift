@@ -4,7 +4,7 @@
 // Codex смотрит коммиты в отдельном клоне репозитория во временной папке: там только то, что в git, — без
 // CLAUDE.local.md, secrets/ и прочего из .gitignore. Команды Codex идут в его песочнице (проверено на Mac): только чтение,
 // а домашняя папка (папка данных SEL, настройки, ~/.claude, сам проект) и внешние диски закрыты и для чтения — тесты,
-// которые ищут настоящую папку данных, её не найдут. Без настроек пользователя (~/.codex/config.toml: плагины,
+// которые ищут настоящую папку данных, её не найдут; папка данных SEL закрыта, и если она вне домашней. Без настроек пользователя (~/.codex/config.toml: плагины,
 // MCP-серверы), без сохранения сессии; вход — тот же, что у codex login.
 //
 //   node scripts/codex_review.js              # что ещё не отправлено в GitHub: origin/main..HEAD
@@ -18,6 +18,7 @@ const path = require('node:path');
 const {execFileSync, spawnSync} = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
+const datadir = require('../desktop/datadir');
 const EFFORT = 'xhigh';
 
 /** Аргумент командной строки → {from, to}. */
@@ -30,7 +31,7 @@ function parseRange(arg) {
 /** Указания ревьюеру. */
 function prompt({from, to}) {
   return [
-    `Ты — ревьюер кода. Проверь изменения в коммитах ${from}..${to} этого репозитория (git log ${from}..${to}, git diff ${from} ${to}).`,
+    `Ты — ревьюер кода. Проверь изменения в коммитах ${from}..${to} этого репозитория (git log -p ${from}..${to} — патч каждого коммита: в GitHub уйдут все, не только итог).`,
     'Правила проекта — CLAUDE.md и README.md в корне; смотри окружающий код, а не только diff.',
     '',
     'Ищи то, что реально сломается:',
@@ -50,8 +51,13 @@ function prompt({from, to}) {
   ].join('\n');
 }
 
-/** Что закрыть для чтения командам Codex: домашняя папка целиком и внешние диски (там бывают копии Time Machine). */
-const closed = (home = os.homedir()) => [home, '/Volumes'];
+/** Что закрыть для чтения командам Codex: домашняя папка целиком, внешние диски (там бывают копии Time Machine) и папка
+ *  данных SEL, где бы она ни была. */
+function closed(home = os.homedir(), data = (() => { try { return datadir.configured(); } catch { return null; } })()) {
+  const out = [home, '/Volumes'];
+  if (data && !out.some(d => data === d || data.startsWith(d + path.sep))) out.push(data);
+  return out;
+}
 
 /** Аргументы codex: без настроек пользователя; песочница — только чтение, closed() закрыто; ответ — в файл out. */
 function codexArgs(out, deny = closed()) {
@@ -65,12 +71,18 @@ function codexArgs(out, deny = closed()) {
 
 /** Окружение codex: git без ~/.gitconfig (он закрыт песочницей), тесты — без настоящей папки данных. */
 const codexEnv = (tmp, env = process.env) =>
-  ({...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', HEALTH_DATA: path.join(tmp, 'no-data')});
+  ({...cleanGitEnv(env), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', HEALTH_DATA: path.join(tmp, 'no-data')});
 
+/** Окружение без переменных, которые уводят git в другой репозиторий (GIT_DIR, GIT_WORK_TREE…). */
+const cleanGitEnv = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('GIT_')));
 const git = (...a) => execFileSync('git', a, {cwd: ROOT, encoding: 'utf8'}).trim();
 
 function main() {
   const range = parseRange(process.argv[2]);
+  if (!process.argv[2]) {                                        // что уйдёт в GitHub — от его настоящего состояния
+    try { git('fetch', '-q', 'origin', 'main'); }
+    catch { console.error('Не удалось обновить origin/main с GitHub — укажите диапазон явно: A..B'); return 1; }
+  }
   const v = spawnSync('codex', ['--version']);
   if (v.error || v.status !== 0) { console.error('Нет codex: brew install codex, потом codex login'); return 1; }
 
@@ -85,8 +97,9 @@ function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sel-codex-review-'));
   try {
     const repo = path.join(tmp, 'repo'), out = path.join(tmp, 'review.md');
-    git('clone', '-q', '--no-hardlinks', '--no-checkout', ROOT, repo);
-    execFileSync('git', ['checkout', '-q', '--detach', to], {cwd: repo});
+    // file:// — копируются только объекты из коммитов, без брошенного в индексе
+    execFileSync('git', ['clone', '-q', '--no-local', '--no-checkout', `file://${ROOT}`, repo], {env: cleanGitEnv()});
+    execFileSync('git', ['checkout', '-q', '--detach', to], {cwd: repo, env: cleanGitEnv()});
     // в указаниях — хеши: в клоне свои HEAD и origin, имена из этого репозитория там значат другое
     const r = spawnSync('codex', codexArgs(out), {cwd: repo, env: codexEnv(tmp), input: prompt({from, to}),
                                                    encoding: 'utf8', maxBuffer: 1 << 28});
@@ -102,5 +115,5 @@ function main() {
   }
 }
 
-module.exports = {parseRange, prompt, codexArgs, codexEnv, closed};
+module.exports = {parseRange, prompt, codexArgs, codexEnv, closed, cleanGitEnv};
 if (require.main === module) process.exitCode = main();

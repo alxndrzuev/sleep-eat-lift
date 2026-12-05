@@ -16,10 +16,11 @@ test('prompt names the range, asks for Russian and read-only', () => {
   assert.match(p, /по-русски/);
   assert.match(p, /Только чтение/);
   assert.match(p, /CLAUDE\.md/);
+  assert.match(p, /git log -p origin\/main\.\.HEAD/, 'патч каждого коммита, не только итоговый diff');
 });
 
 test('codex runs without user config, read-only, home closed, nothing saved, no sandbox bypass', () => {
-  const a = cr.codexArgs('/tmp/out.md', cr.closed('/Users/someone'));
+  const a = cr.codexArgs('/tmp/out.md', cr.closed('/Users/someone', null));
   assert.deepStrictEqual(a.slice(0, 2), ['exec', 'review']);
   for (const x of ['--ignore-user-config', '--ephemeral', 'default_permissions="sel-review"',
                    'permissions.sel-review.extends=":read-only"', 'approval_policy="never"',
@@ -36,4 +37,16 @@ test('codex env: git without the closed ~/.gitconfig, tests without the real dat
   assert.strictEqual(e.GIT_CONFIG_GLOBAL, '/dev/null');
   assert.strictEqual(e.GIT_CONFIG_NOSYSTEM, '1');
   assert.strictEqual(e.HEALTH_DATA, '/tmp/x/no-data');
+});
+
+test('closed: data folder outside home is closed too; inside home — already covered', () => {
+  assert.deepStrictEqual(cr.closed('/Users/a', '/Users/Shared/SEL/data'), ['/Users/a', '/Volumes', '/Users/Shared/SEL/data']);
+  assert.deepStrictEqual(cr.closed('/Users/a', '/Users/a/Documents/SEL/data'), ['/Users/a', '/Volumes']);
+  assert.deepStrictEqual(cr.closed('/Users/a', '/Volumes/Disk/SEL'), ['/Users/a', '/Volumes']);
+});
+
+test('git env: variables that point git at another repository are dropped', () => {
+  const e = cr.cleanGitEnv({PATH: '/bin', GIT_DIR: '/x/.git', GIT_WORK_TREE: '/x', GIT_INDEX_FILE: '/x/i'});
+  assert.deepStrictEqual(e, {PATH: '/bin'});
+  assert.ok(!('GIT_DIR' in cr.codexEnv('/tmp/x', {GIT_DIR: '/x/.git'})));
 });
