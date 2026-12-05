@@ -95,6 +95,11 @@
 .fw-dialog::backdrop{background:rgba(0,0,0,.35)}
 .fw-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
 .fw-close{border:1px solid var(--border);background:none;color:var(--text-secondary);border-radius:8px;padding:5px 14px;font:inherit;cursor:pointer}
+.fw-acts{display:flex;align-items:center;gap:8px}
+.fw-share{border:1px solid var(--border);background:none;color:var(--text-primary);border-radius:8px;padding:5px 14px;font:inherit;cursor:pointer}
+.fw-share:disabled{opacity:.5;cursor:default}
+.fw-msg{color:var(--text-secondary);font-size:12px}
+.fw-msg.err{color:var(--critical)}
 .fw-body{overflow:auto;min-height:0}
 .fw-sheet h2{font-size:17px;margin:0 0 10px}
 .fw-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
@@ -169,7 +174,7 @@
 <dialog class="fw-dialog" id="foodweek" aria-label="Питание по неделям">
   <div class="fw-head">
     <div class="seg" id="fwseg"><button data-w="0">прошлая неделя</button><button data-w="1" class="on">эта неделя</button></div>
-    <button class="fw-close" type="button">Закрыть</button>
+    <div class="fw-acts"><span class="fw-msg" id="fwmsg" role="status"></span><button class="fw-share" type="button" hidden>Поделиться</button><button class="fw-close" type="button">Закрыть</button></div>
   </div>
   <div class="fw-body" id="fwbody"></div>
 </dialog>
@@ -417,6 +422,28 @@ $('#last2').addEventListener('click', e=>{
 });
 $('#fwseg').addEventListener('click', e=>{ const b=e.target.closest('button[data-w]'); if(b) fwShow(+b.dataset.w); });
 document.querySelector('#foodweek .fw-close').addEventListener('click', ()=>$('#foodweek').close());
+
+// «Поделиться»: открытая неделя → HTML отчёта (portal/foodreport.js) → PDF в приложении (desktop/share.js); только в SEL
+function fwReport(i){
+  const s=addD(addD(today,-((today.getDay()+6)%7)), i?0:-7);
+  const days=[0,1,2,3,4,5,6].map(j=>{ const ds=iso(addD(s,j)), r=ROWS[ds]||{};
+    return {date:ds, status:status(ds), k:r.k, p:r.p, f:r.f, c:r.c, meals:FW[ds]}; });
+  return {start:iso(s), today:iso(today), created:iso(new Date()), days, targets:TG};
+}
+const fwShare=document.querySelector('#foodweek .fw-share');
+fwShare.hidden=!(window.health&&window.health.sharePdf);
+fwShare.addEventListener('click', async ()=>{
+  const msg=$('#fwmsg'), say=(t,err)=>{ msg.textContent=t; msg.classList.toggle('err',!!err); };
+  say(''); fwShare.disabled=true;
+  try{
+    const info=await window.health.profiles(), cur=(info.list||[]).find(p=>p.id===info.current), who=cur?cur.name:'';
+    const a=Object.assign({profile:who}, fwReport(FWI));
+    const r=await window.health.sharePdf(FoodReport.html(a), FoodReport.fileName(who, a.start));
+    if(!r.ok) say('Не получилось: '+(r.error||'ошибка'), true);
+    else if(r.saved) say('PDF сохранён');
+  }catch(e){ say('Не получилось: '+e.message, true); }
+  finally{ fwShare.disabled=false; }
+});
 
 function render(){ hero(); heatmap(); goals2(); last2(); foodweek(); charts(); streaks(); }
 boot(render, b=>{ PER=b.dataset.p; });

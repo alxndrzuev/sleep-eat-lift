@@ -257,6 +257,12 @@ test('food week: «Подробно» on the two-week block, day cards carry the
   assert.match(l2, /class="d"[^>]*data-d="2026-11-24"/);
 });
 
+test('food week: «Поделиться» sits next to «Закрыть», hidden outside the app (no window.health)', {skip}, () => {
+  const {fw} = foodweek();
+  assert.match(fw, /<button[^>]*class="fw-share"[^>]*hidden[^>]*>Поделиться<\/button>/);
+  assert.ok(fw.indexOf('fw-share') < fw.indexOf('fw-close'), 'кнопка — перед «Закрыть»');
+});
+
 test('empty nutrition', {skip}, () => {
   has(data().page('nutrition.html'), 'Подключите FatSecret или Whoop');
 });
