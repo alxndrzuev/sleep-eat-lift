@@ -24,6 +24,7 @@ test('codex runs without user config, read-only, home closed, nothing saved, no 
   assert.deepStrictEqual(a.slice(0, 2), ['exec', 'review']);
   for (const x of ['--ignore-user-config', '--ephemeral', 'default_permissions="sel-review"',
                    'permissions.sel-review.extends=":read-only"', 'approval_policy="never"',
+                   'model="gpt-6.2-astra"', 'model_reasoning_effort="max"',
                    'permissions.sel-review.filesystem={"/Users/someone"="none", "/Volumes"="none"}'])
     assert.ok(a.includes(x), x);
   assert.ok(!a.some(x => /dangerously|full-access|workspace-write/.test(x)));

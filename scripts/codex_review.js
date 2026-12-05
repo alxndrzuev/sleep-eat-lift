@@ -19,7 +19,8 @@ const {execFileSync, spawnSync} = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
 const datadir = require('../desktop/datadir');
-const EFFORT = 'xhigh';
+const MODEL = 'gpt-6.2-astra';     // самая сильная модель подписки (codex debug models)
+const EFFORT = 'max';
 
 /** Аргумент командной строки → {from, to}. */
 function parseRange(arg) {
@@ -65,7 +66,7 @@ function codexArgs(out, deny = closed()) {
   return ['exec', 'review', '--ignore-user-config', '--ephemeral',
     '-c', 'default_permissions="sel-review"', '-c', 'permissions.sel-review.extends=":read-only"',
     '-c', `permissions.sel-review.filesystem={${fsRules}}`,
-    '-c', 'approval_policy="never"', '-c', `model_reasoning_effort="${EFFORT}"`,
+    '-c', 'approval_policy="never"', '-c', `model="${MODEL}"`, '-c', `model_reasoning_effort="${EFFORT}"`,
     '-o', out, '-'];
 }
 
