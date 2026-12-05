@@ -135,15 +135,18 @@ test('coco truth: front, back, side right/left, unclear 3/4, arms up', () => {
 });
 
 test('coco select: one large standing person only', () => {
-  const img = (id, h = 2000) => ({id, height: h, width: 1000, file_name: `${id}.jpg`, coco_url: `http://x/${id}.jpg`});
+  const name = id => String(id).padStart(12, '0') + '.jpg';
+  const img = (id, h = 2000) => ({id, height: h, width: 1000, file_name: name(id), coco_url: `http://images.cocodataset.org/val2017/${name(id)}`});
   const ann = (image_id, pts, bh = 1800, extra = {}) => Object.assign({image_id, category_id: 1, bbox: [300, 100, 400, bh], keypoints: coco(pts), iscrowd: 0}, extra);
   const sitting = Object.assign({}, FRONT, {13: [565, 880], 14: [435, 880]});            // колени на высоте таза
   const noKnees = Object.assign({}, FRONT, {13: [0, 0, 0]});
-  const data = {images: [img(1), img(2), img(3), img(4), img(5)], annotations: [
-    ann(1, FRONT), ann(2, FRONT), ann(2, FRONT, 900), ann(3, sitting), ann(4, noKnees), ann(5, FRONT, 800)]};
+  // разметка скачана без проверки: имя с путём наружу или чужой адрес — не берём
+  const evil = [Object.assign(img(6), {file_name: '../../../.zshrc'}), Object.assign(img(7), {coco_url: 'https://evil.example/x.jpg'})];
+  const data = {images: [img(1), img(2), img(3), img(4), img(5), ...evil], annotations: [
+    ann(1, FRONT), ann(2, FRONT), ann(2, FRONT, 900), ann(3, sitting), ann(4, noKnees), ann(5, FRONT, 800), ann(6, FRONT), ann(7, FRONT)]};
   const sel = B.cocoSelect(data);
   assert.deepStrictEqual(sel.map(s => s.id), ['coco_1']);
-  assert.deepStrictEqual([sel[0].url, sel[0].file, sel[0].truth.pose, sel[0].w, sel[0].h], ['http://x/1.jpg', '1.jpg', 'front', 1000, 2000]);
+  assert.deepStrictEqual([sel[0].url, sel[0].file, sel[0].truth.pose, sel[0].w, sel[0].h], ['http://images.cocodataset.org/val2017/000000000001.jpg', '000000000001.jpg', 'front', 1000, 2000]);
 });
 
 test('coco crops: person box with margin, variants inside it', () => {

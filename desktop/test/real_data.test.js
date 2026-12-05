@@ -52,7 +52,8 @@ test('alcohol statuses', {skip}, () => {
 
 test('nutrition targets: kcal ≈ 4·P + 9·F + 4·C', {skip}, () => {
   for (const r of store.read(DIR, 'targets.csv')) {
-    const [k, p, f, c] = ['kcal', 'protein', 'fat', 'carbs'].map(x => Number(r[x]));
+    if (['kcal', 'protein', 'fat', 'carbs'].some(x => r[x] === '')) continue;   // частичная цель (только белок, только сон) — допустима
+    const [k, p, f, c] = ['kcal', 'protein', 'fat', 'carbs'].map(x => Number(String(r[x]).replace(',', '.')));
     assert.ok(Math.abs(p * 4 + f * 9 + c * 4 - k) < 150, `цель ${r.start}: БЖУ не сходятся с ккал`);
   }
 });

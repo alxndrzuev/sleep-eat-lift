@@ -12,13 +12,17 @@ const VERSION = require('../package.json').version;
 const FOLDER = require('../scripts/dist').target(fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8'), VERSION).folder;
 const ARCH = os.arch() === 'arm64' ? 'arm64' : 'x64';
 
-function dirs() {
+const plist = id => `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n` +
+  `<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${id}</string></dict></plist>\n`;
+
+function dirs(ids = {SEL: 'local.health.app', 'Здоровье': 'local.health.app'}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'health-inst-'));
   const dist = path.join(root, 'dist'), apps = path.join(root, 'Applications');
   fs.mkdirSync(dist);
   for (const n of ['SEL', 'Здоровье']) {                             // установленное SEL и прежнее «Здоровье»
     fs.mkdirSync(path.join(apps, n + '.app', 'Contents'), {recursive: true});
     fs.writeFileSync(path.join(apps, n + '.app', 'Contents', 'old.txt'), 'old');
+    fs.writeFileSync(path.join(apps, n + '.app', 'Contents', 'Info.plist'), plist(ids[n]));
   }
   const run = () => spawnSync(process.execPath, [SCRIPT], {encoding: 'utf8',
     env: Object.assign({}, process.env, {HEALTH_INSTALL_DIR: apps, HEALTH_DIST_DIR: dist, HEALTH_NO_LAUNCH: '1'})});
@@ -51,4 +55,19 @@ test('no build — error, installed app untouched', {skip: process.platform !== 
   assert.match(r.stderr, /npm run dist:mac/);
   assert.ok(fs.existsSync(path.join(apps, 'SEL.app', 'Contents', 'old.txt')));
   assert.ok(fs.existsSync(path.join(apps, 'Здоровье.app', 'Contents', 'old.txt')));
+});
+
+test('someone else\'s apps by the same names are not removed', {skip: process.platform !== 'darwin'}, () => {
+  let {dist, apps, run} = dirs({SEL: 'local.health.app', 'Здоровье': 'org.example.zdorovie'});
+  zipApp(dist, ARCH, 'new.txt');
+  let r = run();
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.ok(fs.existsSync(path.join(apps, 'Здоровье.app', 'Contents', 'old.txt')), 'чужое «Здоровье.app» на месте');
+  ({dist, apps, run} = dirs({SEL: 'org.example.sel', 'Здоровье': 'local.health.app'}));
+  zipApp(dist, ARCH, 'new.txt');
+  r = run();
+  assert.notStrictEqual(r.status, 0);
+  assert.match(r.stderr, /другое приложение/);
+  assert.ok(fs.existsSync(path.join(apps, 'SEL.app', 'Contents', 'old.txt')), 'чужое SEL.app не заменено');
+  assert.deepStrictEqual(fs.readdirSync(apps).sort(), ['SEL.app', 'Здоровье.app'], 'без временных копий');
 });
