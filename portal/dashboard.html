@@ -26,7 +26,7 @@ svg text{fill:var(--text-muted);font-size:11px}
 .plantext{white-space:pre-wrap;line-height:1.5;margin:6px 0 4px}
 </style>
 </head>
-<body data-needs="weight kcal whoop_daily">
+<body data-needs="weight kcal whoop_daily plans supplements">
 <div class="viz-root">
 <div class="wrap">
 <nav class="nav" id="nav"></nav>
@@ -74,15 +74,22 @@ if(!PAGE_EMPTY){
 // ---------- helpers ----------
 const today = P(DATA.updated);
 function within(arr, days, end=today){ const from = end - days*DAY; return arr.filter(([d])=>{const t=P(d); return t>from && t<=end}); }
-function rolling(arr, n){ // arr sorted [[date,val]] daily; trailing n-day mean by calendar
-  return arr.map(([d],i)=>{ const t=P(d); const w=arr.filter(([d2])=>{const t2=P(d2); return t2<=t && t2> t-n*DAY}); return [d, mean(w.map(x=>x[1]))]; });
+function rolling(arr, n){ // arr sorted [[date,val]]: среднее за n календарных дней по эту дату — скользящим окном, за один проход
+  arr=arr.slice().sort((x,y)=>x[0]<y[0]?-1:x[0]>y[0]?1:0);   // файл могли поправить руками — порядок не обязателен
+  const out=[]; let j=0, s=0;
+  for(let i=0;i<arr.length;i++){
+    s+=arr[i][1]; const lo=iso(addD(P(arr[i][0]),-n));
+    while(arr[j][0].slice(0,10)<=lo){ s-=arr[j][1]; j++; }
+    out.push([arr[i][0], s/(i-j+1)]);
+  }
+  return out;
 }
 function weekStart(d){ const x=new Date(d); const wd=(x.getDay()+6)%7; x.setDate(x.getDate()-wd); return x; }
 
 // ---------- derived ----------
 const TG = DATA.food_targets || [];   // цели по питанию (только с КБЖУ) — dataset.js
 function targetOn(ds){ let t=TG[0]; for(const x of TG) if(x.start<=ds) t=x; return t; }
-function targetSeries(key, from){ const out=[]; if(!TG.length) return out; let d=new Date(Math.max(from, P(TG[0].start).getTime())); while(d<=today){ out.push([iso(d), targetOn(iso(d))[key]]); d=new Date(d.getTime()+DAY); } return out; }
+function targetSeries(key, from){ const out=[]; if(!TG.length) return out; let d=P(iso(new Date(Math.max(from, P(TG[0].start).getTime())))); while(d<=today){ out.push([iso(d), targetOn(iso(d))[key]]); d=addD(d,1); } return out; }
 const FULL_DAY = 1200;
 const W = DATA.whoop_daily.length > 0;                         // есть Whoop
 const G = DATA.goals || {};                                    // цели на сегодня (targets.csv): сон, тренировки в неделю
@@ -94,7 +101,7 @@ const TT = TG.length ? targetOn(iso(today)) : {};   // цели ккал/бел�
 const kcalFull = DATA.kcal.filter(x=>x[1]>=FULL_DAY);
 const weekly = {}; // week -> {strength, cardio}
 DATA.workouts.forEach(([d,c])=>{ const k=iso(weekStart(P(d))); (weekly[k] ||= {cardio:0,strength:0})[c]++; });
-function weeksBetween(days){ const out=[]; let w=weekStart(new Date(today - days*DAY)); while(w<=today){ const k=iso(w); out.push([k, weekly[k]||{cardio:0,strength:0}]); w=new Date(w.getTime()+7*DAY);} return out; }
+function weeksBetween(days){ const out=[]; let w=weekStart(addD(today,-days)); while(w<=today){ const k=iso(w); out.push([k, weekly[k]||{cardio:0,strength:0}]); w=addD(w,7);} return out; }   // календарными днями: перевод часов не сдвигает понедельник
 const stepsWeekly = (()=>{ const m={}; DATA.steps.forEach(([d,v])=>{const k=iso(weekStart(P(d))); (m[k] ||= []).push(v)}); return Object.entries(m).sort().map(([k,a])=>[k, mean(a)]); })();
 
 // ---------- tiles ----------
@@ -151,8 +158,10 @@ function render(){
   el = card('cw','Вес','Утренние взвешивания. Цель — медленно и чисто, без срока'+(fat.length?'. Жир — с весов, шкала справа; смотрите на изменения, не на число':''),
     fat.length?L.ln(c1,'Вес, кг')+L.ln(c2,'Жир, %'):'',
     DATA.weight.map(([d,v])=>[fmtDY(P(d)), nf(v,1)+' кг', ...(fat.length?[fatOf[d]!=null?nf(fatOf[d],1)+' %':'']:[])]), fat.length?['Дата','Вес','Жир']:['Дата','Вес']);
-  chart(el,{from,to,y:[Math.floor(Math.min(...wv,72)-1), Math.ceil(Math.max(...wv,74)+1)], yfmt:v=>nf(v,0),
-    ...(fat.length?{y2:[Math.floor(Math.min(...fv,16)-1), Math.ceil(Math.max(...fv,19)+1)], y2fmt:v=>nf(v,0)+' %'}:{}),
+  // шкала — вокруг своих значений профиля, не уже minSpan (кг, %): мелкие колебания не выглядят обвалом
+  const around = (v, minSpan)=>{ const lo=Math.min(...v), hi=Math.max(...v), pad=Math.max(1, (minSpan-(hi-lo))/2); return [Math.floor(lo-pad), Math.ceil(hi+pad)]; };
+  chart(el,{from,to,y:around(wv,4), yfmt:v=>nf(v,0),
+    ...(fat.length?{y2:around(fv,5), y2fmt:v=>nf(v,0)+' %'}:{}),
     layers:[{type:'line',data:DATA.weight,color:c1,maxGap:120},{type:'dots',data:DATA.weight,color:c1},
       ...(fat.length?[{type:'line',data:fat,color:c2,maxGap:120,axis:'y2'},{type:'dots',data:fat,color:c2,axis:'y2'}]:[])],
     hover:DATA.weight.map(([d,v])=>({t:P(d).getTime(),html:`<div class="t">${fmtDY(P(d))}</div><b>${nf(v,1)} кг</b>${fatOf[d]!=null?`<br>жир ${nf(fatOf[d],1)} %`:''}`}))});

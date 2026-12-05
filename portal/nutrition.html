@@ -114,7 +114,7 @@
 .badge{font-size:11.5px;border-radius:6px;padding:1px 7px;border:1px solid var(--border);color:var(--text-secondary);white-space:nowrap;margin-left:6px;font-weight:500}
 </style>
 </head>
-<body data-needs="weight kcal">
+<body data-needs="nutrition kcal food_targets">
 <div class="viz-root">
 <div class="wrap">
 <nav class="nav" id="nav"></nav>
@@ -227,7 +227,7 @@ function summarize(days){
 
 // ---------- hero ----------
 function hero(){
-  const cur=period(PER), S=summarize(cur.days), prv=prevPeriod(cur), PS=prv.days.length>=Math.min(7,cur.days.length)?summarize(prv.days):null;
+  const cur=period(PER), S=summarize(cur.days), prv=prevPeriod(cur), PS=cur.days.length&&prv.days.length>=Math.min(7,cur.days.length)?summarize(prv.days):null;   // оба периода не пустые — иначе сравнивать не с чем
   $('#period').textContent = `${fmtDY(cur.start)} — ${fmtDY(cur.end)}`;   // даты — у кнопок периода; когда обновлено — дописывает nav.js в #sub
   $('#logdesc').textContent = 'Полностью записанные дни (от 1200 ккал) из всех дней периода';
   const pct = S.n ? Math.round(S.full/S.n*100) : 0;
@@ -247,12 +247,12 @@ function hero(){
   $('#macdesc').textContent = S.full ? `${dni(S.full)} с полными записями; черта на шкале — цель (средняя за период, если она менялась)` : 'В периоде нет полностью записанных дней';
   const M=[['Калории','k','tk','ккал',0],['Белок','p','tp','г',0],['Жиры','f','tf','г',0],['Углеводы','cb','tc','г',0]];
   $('#macros').innerHTML = M.map(([lab,k,tk,u])=>{
-    const val=S[k], tg=S[tk]; const max=Math.max(val||0,tg)*1.15;
-    const diff = val==null?null:val-tg; const ok = val==null?null:(k==='p' ? val>=tg-10 : Math.abs(diff)<=tg*0.1);
+    const val=S[k], tg=S[tk]; const max=Math.max(val||0,tg||0)*1.15||1;   // цели нет (tg null) — без черты и «к цели»
+    const diff = val==null||tg==null?null:val-tg; const ok = diff==null?null:(k==='p' ? val>=tg-10 : Math.abs(diff)<=tg*0.1);
     const pv = PS&&PS[k]!=null&&val!=null ? val-PS[k] : null;
     return `<div class="mac"><div class="lab">${lab}</div><div class="val">${nf(val)}<small> ${u}</small></div>
-      <div class="meter"><i style="width:${val==null?0:val/max*100}%"></i><s style="left:calc(${tg/max*100}% - 1px)"></s></div>
-      <div class="note">${val==null?'—':`<span style="display:inline-flex;align-items:center;gap:5px"><span class="sq" style="width:8px;height:8px;border-radius:50%;background:${ok?css('--good'):css('--warning')}"></span>${diff>=0?'+':'−'}${nf(Math.abs(diff))} ${u} к цели ${nf(tg)}</span>`}</div>
+      <div class="meter"><i style="width:${val==null?0:val/max*100}%"></i>${tg==null?'':`<s style="left:calc(${tg/max*100}% - 1px)"></s>`}</div>
+      <div class="note">${val==null?'—':diff==null?'цель не задана':`<span style="display:inline-flex;align-items:center;gap:5px"><span class="sq" style="width:8px;height:8px;border-radius:50%;background:${ok?css('--good'):css('--warning')}"></span>${diff>=0?'+':'−'}${nf(Math.abs(diff))} ${u} к цели ${nf(tg)}</span>`}</div>
       ${pv!=null?`<div class="delta">${pv>=0?'↑':'↓'} ${nf(Math.abs(pv))} к прошлому периоду</div>`:''}</div>`;
   }).join('');
 }

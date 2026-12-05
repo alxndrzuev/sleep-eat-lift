@@ -4,7 +4,7 @@ var Nav = (function () {
   const has = (d, k) => ((d && d[k]) || []).length > 0;
   const ALL = [
     ["dashboard.html", "Сводка", () => true],
-    ["nutrition.html", "Питание", d => has(d, "nutrition") || has(d, "weight")],
+    ["nutrition.html", "Питание", d => has(d, "nutrition") || has(d, "kcal") || has(d, "food_targets")],   // как data-needs страницы: один вес (весы) — не дневник
     ["training.html", "Тренировки", d => has(d, "whoop_daily")],
     ["recovery.html", "Восстановление", d => has(d, "whoop_daily")],
     ["photos.html", "Фото", () => true],
