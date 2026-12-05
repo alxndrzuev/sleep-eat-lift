@@ -39,6 +39,8 @@ test('fatPct: openScale formula, no impedance — null', () => {
   assert.strictEqual(scale.fatPct({kg: 80, impedance: 500, height: null, age: 40, sex: 'm'}), null);
   const f = scale.fatPct({kg: 60, impedance: 550, height: 168, age: 30, sex: 'f'});
   assert.ok(f > 20 && f < 40, String(f));
+  // пол не указан — формулу не угадываем
+  for (const sex of [undefined, '', 'x']) assert.strictEqual(scale.fatPct({kg: 80, impedance: 500, height: 175, age: 40, sex}), null);
 });
 
 // одно взвешивание: живые пакеты (встал, устойчиво, мерит жир), затем «сошёл» много раз
@@ -73,6 +75,30 @@ test('receiver: only "removed" packets after wake — known offset gives scale t
   assert.strictEqual(b[0].at.toISOString(), '2026-01-15T09:30:00.000Z');
 });
 
+test('receiver: scale clock reset (new batteries) or ahead of now — receive time', () => {
+  const offset = at('07:00:00') - Date.parse('2020-01-01T10:00:00Z');
+  // часы весов сбросились на 2020-01-01, а сдвиг прежний: время по весам — на 2 дня назад → время приёма
+  const old = [];
+  scale.createReceiver({save: m => old.push(m), offset}).packet(hex(GONE), at('09:30:00'));
+  assert.strictEqual(old[0].at.toISOString(), '2026-01-15T07:00:18.000Z', 'тот же день — верим часам весов');
+  const late = [];
+  scale.createReceiver({save: m => late.push(m), offset}).packet(hex(GONE), new Date('2026-01-17T09:30:00Z'));
+  assert.strictEqual(late[0].at.toISOString(), '2026-01-17T09:30:00.000Z');
+  const ahead = [];
+  scale.createReceiver({save: m => ahead.push(m), offset}).packet(hex(GONE), at('06:00:00'));
+  assert.strictEqual(ahead[0].at.toISOString(), '2026-01-15T06:00:00.000Z', 'замер «из будущего» — время приёма');
+});
+
+test('receiver: save failed (file busy) — the next copy of the packet saves it', () => {
+  const saved = [];
+  let fail = true;
+  const r = scale.createReceiver({save: m => { if (fail) { fail = false; throw new Error('EBUSY'); } saved.push(m); }, offset: null});
+  assert.throws(() => r.packet(hex(GONE), at('07:00:20')), /EBUSY/);
+  r.packet(hex(GONE), at('07:00:21'));
+  r.packet(hex(GONE), at('07:00:22'));
+  assert.strictEqual(saved.length, 1);
+});
+
 test('receiver: stepped off before the weight settled — nothing', () => {
   const saved = [];
   const r = scale.createReceiver({save: m => saved.push(m), offset: null});
@@ -87,7 +113,7 @@ const row = (dir, d) => store.read(dir, 'body.csv').find(r => r.date === d);
 test('record: empty day — weight, fat, impedance, note «Весы»', () => {
   const dir = tmp();
   store.upsert(dir, 'body.csv', {'2026-01-10': {weight_kg: 80.6, note: 'FatSecret'}});
-  const r = scale.record(dir, M('2026-01-15T07:00:18Z', 80), ME);
+  const r = scale.record(dir, M('2026-01-15T07:00:18', 80), ME);
   assert.deepStrictEqual(r, {written: true, date: '2026-01-15'});
   assert.deepStrictEqual(row(dir, '2026-01-15'), {date: '2026-01-15', weight_kg: '80', note: 'Весы', fat_pct: '26', impedance: '500'});
 });
@@ -95,25 +121,39 @@ test('record: empty day — weight, fat, impedance, note «Весы»', () => {
 test('record: replaces FatSecret, keeps manual and the first weighing of the day', () => {
   const dir = tmp();
   store.upsert(dir, 'body.csv', {'2026-12-04': {weight_kg: 80.2, note: 'FatSecret'}, '2026-12-03': {weight_kg: 80.4}});
-  assert.strictEqual(scale.record(dir, M('2026-12-04T06:00:00Z', 80.1), ME).written, true);
+  assert.strictEqual(scale.record(dir, M('2026-12-04T06:00:00', 80.1), ME).written, true);
   assert.strictEqual(row(dir, '2026-12-04').note, 'Весы');
-  assert.deepStrictEqual(scale.record(dir, M('2026-12-04T09:00:00Z', 79.7), ME), {written: false, why: 'day', date: '2026-12-04'});
+  assert.deepStrictEqual(scale.record(dir, M('2026-12-04T09:00:00', 79.7), ME), {written: false, why: 'day', date: '2026-12-04'});
   assert.strictEqual(row(dir, '2026-12-04').weight_kg, '80.1');
-  assert.deepStrictEqual(scale.record(dir, M('2026-12-03T06:00:00Z', 80.1), ME), {written: false, why: 'manual', date: '2026-12-03'});
+  assert.deepStrictEqual(scale.record(dir, M('2026-12-03T06:00:00', 80.1), ME), {written: false, why: 'manual', date: '2026-12-03'});
   assert.strictEqual(row(dir, '2026-12-03').weight_kg, '80.4');
 });
 
 test('record: someone else on the scale (±5 kg) — not written; no impedance — fat empty', () => {
   const dir = tmp();
   store.upsert(dir, 'body.csv', {'2026-12-01': {weight_kg: 80, note: 'Весы'}});
-  assert.deepStrictEqual(scale.record(dir, M('2026-12-05T06:00:00Z', 66.3), ME), {written: false, why: 'far', date: '2026-12-05'});
+  assert.deepStrictEqual(scale.record(dir, M('2026-12-05T06:00:00', 66.3), ME), {written: false, why: 'far', date: '2026-12-05'});
   assert.strictEqual(row(dir, '2026-12-05'), undefined);
-  assert.strictEqual(scale.record(dir, M('2026-12-05T06:00:00Z', 79.8, null), ME).written, true);
+  assert.strictEqual(scale.record(dir, M('2026-12-05T06:00:00', 79.8, null), ME).written, true);
   assert.deepStrictEqual([row(dir, '2026-12-05').fat_pct, row(dir, '2026-12-05').impedance], ['', '']);
 });
 
 test('record: no person data — weight without fat', () => {
   const dir = tmp();
-  scale.record(dir, M('2026-12-05T06:00:00Z', 80), {});
+  scale.record(dir, M('2026-12-05T06:00:00', 80), {});
   assert.deepStrictEqual([row(dir, '2026-12-05').weight_kg, row(dir, '2026-12-05').fat_pct, row(dir, '2026-12-05').impedance], ['80', '', '500']);
+});
+
+test('record: own note for the day (no weight) — manual; reference — same-day FatSecret, comma accepted', () => {
+  const dir = tmp();
+  store.upsert(dir, 'body.csv', {'2026-12-05': {note: 'после болезни'}});
+  assert.deepStrictEqual(scale.record(dir, M('2026-12-05T09:00:00', 80), ME), {written: false, why: 'manual', date: '2026-12-05'});
+  // давний вес 70, а сегодня в FatSecret 80,2 — ориентир сегодняшний: 80 — свой
+  const d2 = tmp();
+  store.upsert(d2, 'body.csv', {'2026-11-01': {weight_kg: 70}, '2026-12-06': {weight_kg: '80,2', note: 'FatSecret'}});
+  assert.strictEqual(scale.record(d2, M('2026-12-06T09:00:00', 80), ME).written, true);
+  // последний прежний вес с запятой — тоже ориентир
+  const d3 = tmp();
+  store.upsert(d3, 'body.csv', {'2026-12-01': {weight_kg: '80,4'}});
+  assert.strictEqual(scale.record(d3, M('2026-12-06T09:00:00', 66), ME).why, 'far');
 });

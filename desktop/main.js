@@ -93,6 +93,7 @@ const services = {
 let updater = updaterLib.create(services, undefined, log);
 
 const login = opts => oauthwin.open(opts);
+const signingTo = new Set();                     // сервисы, вход в которые идёт: второй вход в тот же — отказ (общие pending и окно)
 /** Пока идёт вход (окно, обмен кодом, первая загрузка), профиль не переключается: токены и данные легли бы в другой. */
 async function signIn(fn) {
   signingIn++;
@@ -190,13 +191,19 @@ function saveScaleCfg(patch) {
   if (TEST) scaleMem = c; else datadir.saveCfg(app.getPath('userData'), {scale: c});
   return c;
 }
-/** Профиль, куда пишут весы, если весы включены и профиль есть. */
-function scaleProfile(c = scaleCfg()) { return c.enabled && c.profile && ROOT && profiles.readMeta(ROOT, c.profile) ? c.profile : null; }
+/** Профиль, куда пишут весы, если весы включены и профиль есть — в той же папке данных, где их включили: после
+ *  «Сменить папку» профиль с тем же id — другой человек. Настройки без root (до 2.4.2) — про текущую папку. */
+function scaleProfile(c = scaleCfg()) {
+  return c.enabled && c.profile && ROOT && (!c.root || c.root === ROOT) && profiles.readMeta(ROOT, c.profile) ? c.profile : null;
+}
 
 const scaleRx = scale.createReceiver({offset: scaleCfg().offset, onOffset: o => saveScaleCfg({offset: o}), save: m => {
+  if (scaleTesting) return;                       // «Проверить весы» ничего не записывает (и после проверки повтор не запишет)
   const c = scaleCfg(), id = scaleProfile(c);
   if (!id) return;
-  const r = scale.record(profiles.dir(ROOT, id), m, profiles.person(ROOT, id));
+  let r;
+  try { r = scale.record(profiles.dir(ROOT, id), m, profiles.person(ROOT, id)); }
+  catch (e) { log.warn('вес с весов не записан: ошибка', {profile: id, error: e.message}); pushScale(); throw e; }   // повтор пакета — ещё попытка
   if (r.written) log.info('вес с весов записан', {profile: id});               // без даты и веса: в журнал — не данные
   else if (r.why === 'far') log.info('вес с весов не записан: далеко от прежнего (кто-то другой?)', {profile: id});
   pushScale();
@@ -238,8 +245,8 @@ function pushScale() { if (win && !win.isDestroyed() && DATA) win.webContents.se
 /** Сохранить из «Настроек»: включить (весы — в открытый профиль) / выключить, «перенести сюда», тип. */
 function saveScale(v = {}) {
   const patch = {};
-  if ('enabled' in v) { patch.enabled = !!v.enabled; if (v.enabled) patch.profile = need() && PROFILE; }
-  if (v.here) { need(); patch.profile = PROFILE; patch.enabled = true; }
+  if ('enabled' in v) { patch.enabled = !!v.enabled; if (v.enabled) Object.assign(patch, {profile: need() && PROFILE, root: ROOT}); }
+  if (v.here) { need(); Object.assign(patch, {profile: PROFILE, root: ROOT, enabled: true}); }
   if ('type' in v) { if (!scale.TYPES[v.type]) throw new Error('Неизвестный тип весов'); patch.type = v.type; }
   saveScaleCfg(patch);
   log.info('настройки весов сохранены', {profile: PROFILE, enabled: patch.enabled});
@@ -304,6 +311,7 @@ function hideWin() {
   if (!win || win.isDestroyed()) return;
   win.hide();
   if (MAC) app.dock.hide();
+  if (scaleTesting) { scaleTesting = false; syncScale(); }   // проверка весов — только при открытых «Настройках» (pagehide при hide нет)
 }
 /** Показать окно поверх других программ (и значок в Dock); было спрятано, а данные старше часа — обновить, как при запуске. */
 function showWin() {
@@ -463,8 +471,14 @@ function openStart() {
 function setupIpc() {
   ipc('health:status', status);
   ipc('health:update', () => updateAll());
-  ipc('health:connect', async s => { log.info(`вход ${s}`, {profile: PROFILE});
-    const r = logSignIn(`вход ${s}`, await signIn(() => connect(String(s)))); pushStatus(); return r; });
+  ipc('health:connect', async s => {
+    s = String(s);
+    if (signingTo.has(s)) return {ok: false, error: 'Вход уже идёт — закончите его в открытом окне'};
+    log.info(`вход ${s}`, {profile: PROFILE});
+    signingTo.add(s);
+    try { const r = logSignIn(`вход ${s}`, await signIn(() => connect(s))); pushStatus(); return r; }
+    finally { signingTo.delete(s); }
+  });
   ipc('health:code', async v => {
     try { const r = await signIn(() => finishFatSecret(String(v || ''))); pushStatus(); return logSignIn('вход fatsecret по коду', r); }
     catch (e) { return logSignIn('вход fatsecret по коду', {ok: false, error: e.message}); }
@@ -489,11 +503,16 @@ function setupIpc() {
   ipc('health:alcoholRemove', evening => alcohol.removeEvening(need(), String(evening)));
   ipc('health:folder', () => shell.openPath(need()));
   ipc('health:changeFolder', async () => {
+    if (lockReason()) return {ok: false, error: lockReason()};
     const d = await askDataDir({change: true});
     if (!d || d === ROOT) return {ok: false};
+    if (lockReason()) return {ok: false, error: lockReason()};   // пока шёл выбор, началось обновление или вход
     datadir.save(app.getPath('userData'), d);
     log.info('папка данных сменена — перезапуск', {dir: d});
-    app.relaunch({args: trayLib.relaunchArgs(process.argv)}); app.exit(0);
+    // Windows portable: process.execPath — распакованная во временную папку копия, её убирают при выходе; запускаем сам exe
+    app.relaunch(Object.assign({args: trayLib.relaunchArgs(process.argv)},
+                               process.env.PORTABLE_EXECUTABLE_FILE ? {execPath: process.env.PORTABLE_EXECUTABLE_FILE} : {}));
+    app.exit(0);
     return {ok: true};
   });
   ipc('health:photos', (op, rel, bytes) => {
@@ -579,6 +598,8 @@ function createWindow() {
   // закрыть окно = спрятать в трей (SEL работает дальше); выход (⌘Q, «Выйти из SEL», установщик) — закрывает по-настоящему
   win.on('close', e => { if (tray && !quitting) { e.preventDefault(); hideWin(); } });
   win.on('session-end', () => { quitting = true; });   // Windows: выход из системы / выключение — не держать окно
+  // выход отменила страница (идёт запись фото, beforeunload) — SEL работает дальше, и закрытие окна снова прячет его в трей
+  win.webContents.on('will-prevent-unload', () => { quitting = false; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://h/portal/')) e.preventDefault(); });
   win.webContents.setWindowOpenHandler(({url}) => {
     if (settings.externalAllowed(url)) shell.openExternal(url);
@@ -662,7 +683,10 @@ app.whenReady().then(async () => {
   protocol.handle('app', serve);
   setupIpc();
   if (!process.env.HEALTH_SMOKE) createTray();
-  if (LOGIN_OK && !('openAtLogin' in datadir.readCfg(app.getPath('userData')))) saveLogin(true);   // первый запуск с треем — включить
+  const loginCfg = datadir.readCfg(app.getPath('userData')).openAtLogin;
+  if (LOGIN_OK && loginCfg === undefined) saveLogin(true);   // первый запуск с треем — включить
+  // Windows: у новой версии другой portable-exe — запись автозапуска переводим на него (выключенный не включаем)
+  else if (LOGIN_OK && loginCfg === true && process.platform === 'win32') saveLogin(true);
   if (process.env.HEALTH_SMOKE) smoke();
   try {
     profiles.resume(ROOT);                                     // перенос, прерванный в прошлый раз, — довести
@@ -679,7 +703,7 @@ app.whenReady().then(async () => {
         if (response === 0) firstRun = 'adopt'; else skipOld();
       }
     }
-    if (firstRun) { showWin(); win.loadURL(`app://h/portal/profile.html?first=${firstRun}`); return; }
+    if (firstRun) { if (!process.env.HEALTH_SMOKE) showWin(); win.loadURL(`app://h/portal/profile.html?first=${firstRun}`); return; }
     openStart();
     if (process.env.HEALTH_SMOKE) { if (process.env.HEALTH_SMOKE_UPDATE) await updater.runAll(DATA); return; }
   } catch (e) {                                              // перенос или чтение профилей не удались — не пустое окно, а причина

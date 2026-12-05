@@ -209,5 +209,6 @@ test('«Запуск» в «Общих»: автозапуск, подсказк
   const show = main.slice(main.indexOf('function showWin()'), main.indexOf('function loginInfo()'));
   assert.ok(show.includes('app.focus({steal: true})'), 'Mac: окно из трея — поверх других программ');
   assert.ok(show.includes('trayLib.updateOnShow('), 'обновление при открытии — только из спрятанного окна');
-  assert.ok(main.includes('app.relaunch({args: trayLib.relaunchArgs(process.argv)})'), 'перезапуск — без --hidden');
+  assert.ok(main.includes('app.relaunch(Object.assign({args: trayLib.relaunchArgs(process.argv)}'), 'перезапуск — без --hidden');
+  assert.ok(main.includes('execPath: process.env.PORTABLE_EXECUTABLE_FILE'), 'Windows portable: перезапуск — сам exe, а не распакованная копия');
 });

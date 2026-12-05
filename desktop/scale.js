@@ -26,7 +26,7 @@ function parse(hex) {
 
 /** Процент жира по сопротивлению (формула openScale MiScaleLib) → число с 1 знаком или null (нет сопротивления, роста, возраста). */
 function fatPct({kg, impedance, height, age, sex}) {
-  if (!impedance || !height || !age || !kg) return null;
+  if (!impedance || !height || !age || !kg || !['m', 'f'].includes(sex)) return null;   // пол не указан — формулу не угадываем
   const female = sex === 'f';
   const lbm = (height * 9.058 / 100) * (height / 100) + kg * 0.32 + 12.226 - impedance * 0.0068 - age * 0.0542;
   const sub = female ? (age <= 49 ? 9.25 : 7.25) : 0.8;
@@ -43,6 +43,8 @@ function fatPct({kg, impedance, height, age, sex}) {
  *  устоявшемся весе — save({at, kg, impedance}) один раз на замер. Часы весов не настроены, но идут ровно: пока вес не устоялся,
  *  в пакете — текущее время весов, по нему узнаём сдвиг (offset, мс; onOffset — запомнить). Время замера — часы весов + сдвиг
  *  (так и после сна Mac время верное); сдвига ещё нет — время приёма. */
+const CLOCK_SLACK = 24 * 3600e3;                   // замер старше суток по часам весов — часы весов сбились (замена батареек)
+
 function createReceiver({save, offset = null, onOffset = () => {}}) {
   const seen = new Set();
   let off = offset;
@@ -59,8 +61,11 @@ function createReceiver({save, offset = null, onOffset = () => {}}) {
       if (!p.removed || !p.stable) return p;
       const key = `${p.clock}|${p.kg}`;
       if (seen.has(key)) return p;
+      // время по часам весов + сдвиг; после замены батареек часы весов сбрасываются, а сдвиг ещё прежний — тогда время приёма
+      let when = off != null && Number.isFinite(t) ? new Date(t + off) : at;
+      if (when > at.getTime() + 60e3 || at - when > CLOCK_SLACK) when = at;
+      save({at: when, kg: p.kg, impedance: p.impedance});         // упало (файл занят) — замер не помечен: повтор пакета запишет
       seen.add(key);
-      save({at: off != null && Number.isFinite(t) ? new Date(t + off) : at, kg: p.kg, impedance: p.impedance});
       return p;
     },
   };
@@ -76,9 +81,13 @@ function record(dir, m, person = {}) {
   const rows = store.read(dir, 'body.csv');
   const day = rows.find(r => r.date === date);
   if (day && day.note === NOTE) return {written: false, why: 'day', date};
-  if (day && day.weight_kg !== '' && day.note !== 'FatSecret') return {written: false, why: 'manual', date};
-  const prev = rows.filter(r => r.date < date && r.weight_kg !== '').sort((a, b) => (a.date < b.date ? -1 : 1)).pop();
-  if (prev && Math.abs(Number(prev.weight_kg) - m.kg) > FAR_KG) return {written: false, why: 'far', date};
+  // свой вес или своя заметка человека за этот день (и без веса) — не трогаем
+  if (day && (day.weight_kg !== '' || day.note !== '') && day.note !== 'FatSecret') return {written: false, why: 'manual', date};
+  // ориентир «не чужой ли»: вес из FatSecret за этот день, иначе последний прежний (запятая — как в store.load)
+  const kgOf = r => Number(String(r.weight_kg).replace(',', '.'));
+  const ref = day && day.weight_kg !== '' ? day
+    : rows.filter(r => r.date < date && Number.isFinite(kgOf(r)) && r.weight_kg !== '').sort((a, b) => (a.date < b.date ? -1 : 1)).pop();
+  if (ref && Math.abs(kgOf(ref) - m.kg) > FAR_KG) return {written: false, why: 'far', date};
   const age = person.birthYear ? m.at.getFullYear() - Number(person.birthYear) : null;
   const fat = fatPct({kg: m.kg, impedance: m.impedance, height: Number(person.height) || null, age, sex: person.sex});
   store.upsert(dir, 'body.csv', {[date]: {weight_kg: m.kg, note: NOTE, fat_pct: fat ?? '', impedance: m.impedance ?? ''}});
