@@ -18,8 +18,8 @@ test('pages load data, dataset and common in order', () => {
   }
 });
 
-test('nutrition loads the food week after common', () => {
-  order(source('nutrition.html'), ['<script src="common.js"></script>', '<script src="foodweek.js"></script>']);
+test('nutrition loads the food week and its report after common', () => {
+  order(source('nutrition.html'), ['<script src="common.js"></script>', '<script src="foodweek.js"></script>', '<script src="foodreport.js"></script>']);
 });
 
 test('food week dialog sits inside .viz-root (theme colours and font live there)', () => {
