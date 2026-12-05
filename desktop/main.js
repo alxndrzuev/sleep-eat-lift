@@ -170,6 +170,14 @@ async function makeFatSecretLink() {
 }
 
 function reload() { if (win && !win.isDestroyed()) win.webContents.reload(); }
+/** Перезагрузка после фонового обновления: на странице несохранённый ввод (nav.js → selEditing) — не трогаем, новые данные
+ *  будут после сохранения или «Обновить» под заголовком. */
+function reloadIfIdle() {
+  if (!win || win.isDestroyed()) return;
+  win.webContents.executeJavaScript('!!window.selEditing', true)
+    .then(editing => { if (editing) log.info('на странице несохранённый ввод — после обновления не перезагружаю'); else reload(); })
+    .catch(() => reload());
+}
 
 /** Итог входа в сервис — в журнал (без ключей: только ok / отмена / код / текст ошибки). */
 function logSignIn(what, r) {
@@ -390,7 +398,7 @@ async function updateAll(first) {
     pushStatus();
     r = await p;
   } finally { pushStatus(); }                     // кнопки не останутся в «обновляю», даже если обход упал
-  if (!r.busy && Object.keys(r).length) reload();
+  if (!r.busy && Object.keys(r).length) reloadIfIdle();
   return r;
 }
 

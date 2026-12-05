@@ -301,7 +301,7 @@ table.hist input[type=date]{font:inherit;font-size:13px;padding:2px 4px;border:1
   for (const name of ['fatsecret', 'whoop']) {
     $('#' + name + ' .connect').onclick = async () => err(name, await H.connect(name));
     $('#' + name + ' .disconnect').onclick = () => H.disconnect(name);
-    const rf = $('#' + name + ' .refresh'); if (rf) rf.onclick = () => H.update();
+    const rf = $('#' + name + ' .refresh'); if (rf) rf.onclick = () => { window.selEditing = false; H.update(); };   // сами попросили — перезагрузить
   }
   $('#fscodebtn').onclick = async () => {
     if (codeBusy) return;
