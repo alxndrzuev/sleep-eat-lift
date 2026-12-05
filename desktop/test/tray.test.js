@@ -85,3 +85,20 @@ test('значки трея есть, это PNG нужного размера, 
   }
   assert.ok(require('../package.json').build.files.includes('tray/*.png'), 'tray/*.png нет в build.files');
 });
+
+test('relaunchArgs: перезапуск («Сменить папку…») — без --hidden, иначе окно пропадёт в трей', () => {
+  assert.deepStrictEqual(tray.relaunchArgs(['C:\\SEL.exe', '--hidden', '--x']), ['--x']);
+  assert.deepStrictEqual(tray.relaunchArgs(['/Applications/SEL.app/Contents/MacOS/SEL']), []);
+});
+
+test('updateOnShow: обновлять при открытии — только если окно было спрятано и данные старше часа', () => {
+  const now = at(5, 12, 0), old = at(5, 10, 0).toISOString(), fresh = at(5, 11, 30).toISOString();
+  const base = {wasHidden: true, data: true, firstRun: null, busy: false, removing: false, last: old, now};
+  assert.strictEqual(tray.updateOnShow(base), true);
+  assert.strictEqual(tray.updateOnShow({...base, wasHidden: false}), false, 'окно уже видно (клик в Dock) — не перезагружать страницу');
+  assert.strictEqual(tray.updateOnShow({...base, last: fresh}), false);
+  assert.strictEqual(tray.updateOnShow({...base, data: false}), false);
+  assert.strictEqual(tray.updateOnShow({...base, firstRun: 'new'}), false);
+  assert.strictEqual(tray.updateOnShow({...base, busy: true}), false);
+  assert.strictEqual(tray.updateOnShow({...base, removing: true}), false);
+});

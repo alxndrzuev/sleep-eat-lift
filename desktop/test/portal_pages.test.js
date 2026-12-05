@@ -206,4 +206,8 @@ test('«Запуск» в «Общих»: автозапуск, подсказк
                     "app.on('activate'", "'session-end'", 'quitting = true', 'new Tray(', 'trayLib.startedAtLogin(', 'app.setLoginItemSettings('])
     assert.ok(main.includes(ch), ch);
   assert.ok(!main.includes("app.on('window-all-closed', () => app.quit())"), 'закрытое окно — в трей, а не выход');
+  const show = main.slice(main.indexOf('function showWin()'), main.indexOf('function loginInfo()'));
+  assert.ok(show.includes('app.focus({steal: true})'), 'Mac: окно из трея — поверх других программ');
+  assert.ok(show.includes('trayLib.updateOnShow('), 'обновление при открытии — только из спрятанного окна');
+  assert.ok(main.includes('app.relaunch({args: trayLib.relaunchArgs(process.argv)})'), 'перезапуск — без --hidden');
 });

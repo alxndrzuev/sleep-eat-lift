@@ -46,6 +46,16 @@ function scaleTask(info, now) {
   return {label};
 }
 
+/** Открываем окно: обновить данные, если окно было спрятано (не перезагружать открытую страницу) и данные старше часа. */
+function updateOnShow({wasHidden, data, firstRun, busy, removing, last, now}) {
+  return !!(wasHidden && data && !firstRun && !busy && !removing && needsUpdate(last, now));
+}
+
+/** Аргументы app.relaunch: те же, что у этого запуска, но без --hidden (иначе после перезапуска окна не будет). */
+function relaunchArgs(argv) {
+  return argv.slice(1).filter(a => a !== '--hidden');
+}
+
 /** Шаблон меню трея для Menu.buildFromTemplate. */
 function menu({updated, updating, tasks, login}, {open, update, toggleLogin, quit}) {
   const sep = {type: 'separator'};
@@ -69,4 +79,4 @@ function startedAtLogin({platform, argv, wasOpenedAtLogin}) {
   return platform === 'win32' ? (argv || []).includes('--hidden') : !!wasOpenedAtLogin;
 }
 
-module.exports = {updatedText, lastUpdate, needsUpdate, scaleTask, menu, loginOptions, startedAtLogin};
+module.exports = {updatedText, lastUpdate, needsUpdate, updateOnShow, relaunchArgs, scaleTask, menu, loginOptions, startedAtLogin};

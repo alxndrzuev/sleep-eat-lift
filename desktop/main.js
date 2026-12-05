@@ -305,13 +305,15 @@ function hideWin() {
   win.hide();
   if (MAC) app.dock.hide();
 }
-/** Показать окно (и значок в Dock); данные старше часа — обновить, как при запуске. */
+/** Показать окно поверх других программ (и значок в Dock); было спрятано, а данные старше часа — обновить, как при запуске. */
 function showWin() {
   if (!win || win.isDestroyed()) return;
-  if (MAC) app.dock.show();
+  const wasHidden = !win.isVisible();
+  if (MAC) { app.dock.show(); app.focus({steal: true}); }   // клик в меню трея не делает SEL активной — окно ушло бы назад
   if (win.isMinimized()) win.restore();
   win.show(); win.focus();
-  if (DATA && !firstRun && !updater.busy && !removing && trayLib.needsUpdate(trayLib.lastUpdate(status()), new Date())) updateAll();
+  if (trayLib.updateOnShow({wasHidden, data: !!DATA, firstRun, busy: updater.busy, removing,
+                            last: trayLib.lastUpdate(status()), now: new Date()})) updateAll();
 }
 
 function loginInfo() {
@@ -484,7 +486,7 @@ function setupIpc() {
     if (!d || d === ROOT) return {ok: false};
     datadir.save(app.getPath('userData'), d);
     log.info('папка данных сменена — перезапуск', {dir: d});
-    app.relaunch(); app.exit(0);
+    app.relaunch({args: trayLib.relaunchArgs(process.argv)}); app.exit(0);
     return {ok: true};
   });
   ipc('health:photos', (op, rel, bytes) => {
