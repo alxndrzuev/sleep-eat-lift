@@ -47,6 +47,10 @@ contextBridge.exposeInMainWorld('health', {
   scaleTest: on => ipcRenderer.invoke('health:scaleTest', on),
   onScale: cb => ipcRenderer.on('health:scale', (e, s) => cb(s)),
   onScalePacket: cb => ipcRenderer.on('health:scalePacket', (e, p) => cb(p)),
+  // запуск: автозапуск при входе в систему (закрытое окно — в трей)
+  login: () => ipcRenderer.invoke('health:login'),
+  loginSave: on => ipcRenderer.invoke('health:loginSave', on),
+  onLogin: cb => ipcRenderer.on('health:login', (e, s) => cb(s)),
   // файлы фото — только внутри data/photos (страница строит из них папку: portal/photos_fs.js)
   photos: {
     list: rel => ipcRenderer.invoke('health:photos', 'list', rel),

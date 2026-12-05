@@ -187,3 +187,23 @@ test('«Настройки»: вкладки «Общие» и «Интегра�
   const pre = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
   for (const ch of ["'health:person'", "'health:personSave'"]) assert.ok(pre.includes(ch), ch);
 });
+
+test('«Запуск» в «Общих»: автозапуск, подсказка про разрешение macOS; main.js — трей, один экземпляр, выход', () => {
+  const s = source('settings.html');
+  assert.ok(s.includes('<div class="card" id="login" hidden>'), 'карточка скрыта, пока приложение не скажет, что автозапуск есть');
+  const i = s.indexOf('<div class="card" id="login"'), g = s.indexOf('<div class="tab" data-tab="general"'), n = s.indexOf('<div class="tab" data-tab="integrations"');
+  assert.ok(i > g && (n < g || i < n), '«Запуск» — во вкладке «Общие»');
+  assert.ok(s.includes('if (H.login) {'), 'без моста (браузер) — карточки нет');
+  for (const call of ['H.login()', 'H.loginSave(', 'H.onLogin(']) assert.ok(s.includes(call), call);
+  for (const t of ["$('#login').hidden = !x.available", "$('#loginOn').checked = x.on", "$('#loginApprove').hidden = !x.needsApproval"])
+    assert.ok(s.includes(t), t);
+  assert.ok(s.includes('Объекты входа'));
+  assert.ok(!s.includes('Слышно, пока SEL открыт'), 'весы слышно и в фоне');
+  const pre = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
+  for (const ch of ["'health:login'", "'health:loginSave'"]) assert.ok(pre.includes(ch), ch);
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  for (const ch of ["ipc('health:login'", "ipc('health:loginSave'", 'requestSingleInstanceLock()', "app.on('second-instance'",
+                    "app.on('activate'", "'session-end'", 'quitting = true', 'new Tray(', 'trayLib.startedAtLogin(', 'app.setLoginItemSettings('])
+    assert.ok(main.includes(ch), ch);
+  assert.ok(!main.includes("app.on('window-all-closed', () => app.quit())"), 'закрытое окно — в трей, а не выход');
+});

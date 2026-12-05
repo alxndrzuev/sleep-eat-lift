@@ -5,7 +5,7 @@
 // HEALTH_CONNECT=fatsecret|whoop — сразу открыть вход сервиса (проверка до появления «Настроек»);
 // HEALTH_WHATSNEW=<версия> — показать окно «Что нового», как будто последней была эта версия (настройки не трогаются).
 // Журнал работы (log.js) — в папке logs рядом с папкой данных: запуск, профили, входы, обновления, ошибки окна и программы.
-const {app, BrowserWindow, protocol, net, shell, ipcMain, dialog, Menu} = require('electron');
+const {app, BrowserWindow, protocol, net, shell, ipcMain, dialog, Menu, Tray, nativeImage} = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -28,12 +28,17 @@ const menu = require('./menu');
 const logLib = require('./log');
 const scale = require('./scale');
 const scalectl = require('./scalectl');
+const trayLib = require('./tray');
 
 const log = logLib.create();                     // до выбора папки данных строки ждут в памяти (log.setDir)
 process.on('uncaughtExceptionMonitor', e => log.crash('необработанная ошибка', e));
 process.on('unhandledRejection', e => { console.error(e); log.crash('необработанная ошибка (promise)', e); });
 
 protocol.registerSchemesAsPrivileged([{scheme: 'app', privileges: {standard: true, secure: true, supportFetchAPI: true}}]);
+
+// одна SEL: второй запуск (Windows — второй exe; на Mac так бывает при запуске из терминала) показывает окно первой.
+// Проверочные запуски (HEALTH_DOCUMENTS, HEALTH_SMOKE) работают рядом с установленной SEL
+if (!process.env.HEALTH_DOCUMENTS && !process.env.HEALTH_SMOKE && !app.requestSingleInstanceLock()) app.exit(0);
 
 const PORTAL = app.isPackaged ? path.join(process.resourcesPath, 'portal') : path.join(__dirname, '..', 'portal');
 // раньше приложение называлось «Здоровье» — перенести его настройки (проверочный запуск настройки не трогает)
@@ -51,6 +56,11 @@ const secretsDir = () => path.join(DATA, 'secrets');
 const START = 'app://h/portal/' + (process.env.HEALTH_PAGE || 'dashboard.html');
 let win = null;
 let news = null;                                 // «Что нового» на этот запуск (whatsnew.js)
+// фон: закрытое окно прячется в трей (tray.js), SEL работает дальше; выход — «Выйти из SEL», ⌘Q, установщик, выход из системы
+let tray = null, quitting = false, HIDDEN = false, readyAt = 0;   // HIDDEN — запущены при входе в систему: стартуем без окна
+const MAC = process.platform === 'darwin';
+// автозапуск — только у собранного приложения (иначе при входе запустится голый Electron) и не в проверках
+const LOGIN_OK = app.isPackaged && !TEST && !process.env.HEALTH_SMOKE && ['darwin', 'win32'].includes(process.platform);
 
 function today() {
   const d = new Date();
@@ -223,7 +233,7 @@ function scaleInfo() {
           profileName: id ? (profiles.readMeta(ROOT, id) || {}).name || id : null, current: PROFILE,
           personReady: (pp => !!(pp.height && pp.birthYear && pp.sex))(profiles.person(ROOT, id || PROFILE)), last};
 }
-function pushScale() { if (win && !win.isDestroyed() && DATA) win.webContents.send('health:scale', scaleInfo()); }
+function pushScale() { if (win && !win.isDestroyed() && DATA) win.webContents.send('health:scale', scaleInfo()); refreshTray(); }
 
 /** Сохранить из «Настроек»: включить (весы — в открытый профиль) / выключить, «перенести сюда», тип. */
 function saveScale(v = {}) {
@@ -270,6 +280,7 @@ async function resolveDataDir() {
   if (ROOT) return ROOT;
   const cur = datadir.current(app.getPath('userData'));
   if (cur.dir) return cur.dir;
+  showWin();                                   // запущены при входе в систему — без окна вопрос не увидеть
   const d = await askDataDir({missing: cur.missing});
   if (d) datadir.save(app.getPath('userData'), d);
   return d;
@@ -286,7 +297,58 @@ function status() {
           oob: !!(pending.fatsecret && pending.fatsecret.oob), fatsecretLink: fsLinkStatus()};
 }
 function fsLinkStatus() { const l = fatsecret.link.read(DATA); return l ? {url: l.url, created: l.created} : null; }
-function pushStatus() { if (win && !win.isDestroyed()) win.webContents.send('health:status', status()); }
+function pushStatus() { if (win && !win.isDestroyed()) win.webContents.send('health:status', status()); refreshTray(); }
+
+// ---------- фон: трей, окно спрятано / показано, автозапуск ----------
+function hideWin() {
+  if (!win || win.isDestroyed()) return;
+  win.hide();
+  if (MAC) app.dock.hide();
+}
+/** Показать окно (и значок в Dock); данные старше часа — обновить, как при запуске. */
+function showWin() {
+  if (!win || win.isDestroyed()) return;
+  if (MAC) app.dock.show();
+  if (win.isMinimized()) win.restore();
+  win.show(); win.focus();
+  if (DATA && !firstRun && !updater.busy && !removing && trayLib.needsUpdate(trayLib.lastUpdate(status()), new Date())) updateAll();
+}
+
+function loginInfo() {
+  const on = !!datadir.readCfg(app.getPath('userData')).openAtLogin;
+  return {available: LOGIN_OK, on, mac: MAC, needsApproval: LOGIN_OK && MAC && on && app.getLoginItemSettings().status === 'requires-approval'};
+}
+/** Включить / выключить запуск при входе в систему: config.json → openAtLogin и сама система. */
+function saveLogin(on) {
+  if (!LOGIN_OK) return loginInfo();
+  datadir.saveCfg(app.getPath('userData'), {openAtLogin: !!on});
+  app.setLoginItemSettings(trayLib.loginOptions({platform: process.platform, on: !!on, exe: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath}));
+  const x = loginInfo();
+  log.info('автозапуск: ' + (on ? 'вкл' : 'выкл'), {status: MAC ? app.getLoginItemSettings().status : undefined});
+  refreshTray();
+  if (win && !win.isDestroyed()) win.webContents.send('health:login', x);
+  return x;
+}
+
+function refreshTray() {
+  if (!tray) return;
+  let tasks = [];
+  try { if (ROOT) tasks = [trayLib.scaleTask(scaleInfo(), new Date())].filter(Boolean); }
+  catch (e) { log.warn('трей: состояние весов не читается', e); }
+  tray.setContextMenu(Menu.buildFromTemplate(trayLib.menu(
+    {updated: trayLib.updatedText(status(), new Date()), updating: updater.busy, tasks, login: loginInfo()},
+    {open: showWin, update: () => updateAll(), toggleLogin: () => saveLogin(!loginInfo().on), quit: () => app.quit()})));
+}
+
+function createTray() {
+  const img = nativeImage.createFromPath(path.join(__dirname, 'tray', MAC ? 'trayTemplate.png' : 'tray.png'));   // @2x — сам
+  if (MAC) img.setTemplateImage(true);              // macOS красит значок под светлую / тёмную строку меню
+  tray = new Tray(img);
+  tray.setToolTip('SEL');
+  if (!MAC) tray.on('click', showWin);              // Windows: левый клик — окно, правый — меню
+  refreshTray();
+  setInterval(refreshTray, 600000);                // «сегодня в …» → «вчера в …» после полуночи
+}
 
 async function updateAll(first) {
   if (!DATA || removing) return {};
@@ -446,6 +508,8 @@ function setupIpc() {
   ipc('health:person', () => profiles.person(ROOT, PROFILE || ''));
   ipc('health:personSave', v => answer(() => { const p = profiles.savePerson(ROOT, PROFILE || '', v || {});
     log.info('рост, год рождения и пол сохранены', {profile: PROFILE}); pushScale(); return p; }));
+  ipc('health:login', loginInfo);
+  ipc('health:loginSave', on => saveLogin(!!on));
   ipc('health:scale', () => scaleInfo());
   ipc('health:scaleSave', v => answer(() => saveScale(v || {})));
   ipc('health:scaleTest', on => { scaleTesting = !!on && process.platform === 'darwin'; syncScale(); pushScale(); return scaleInfo(); });
@@ -500,9 +564,12 @@ function setMenu() {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1280, height: 900, title: 'SEL', show: !process.env.HEALTH_SMOKE,
+    width: 1280, height: 900, title: 'SEL', show: !process.env.HEALTH_SMOKE && !HIDDEN,
     webPreferences: {contextIsolation: true, sandbox: true, nodeIntegration: false, preload: path.join(__dirname, 'preload.js')},
   });
+  // закрыть окно = спрятать в трей (SEL работает дальше); выход (⌘Q, «Выйти из SEL», установщик) — закрывает по-настоящему
+  win.on('close', e => { if (tray && !quitting) { e.preventDefault(); hideWin(); } });
+  win.on('session-end', () => { quitting = true; });   // Windows: выход из системы / выключение — не держать окно
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://h/')) e.preventDefault(); });
   win.webContents.setWindowOpenHandler(({url}) => {
     if (settings.externalAllowed(url)) shell.openExternal(url);
@@ -549,13 +616,17 @@ function smoke() {
 log.info('запуск', {version: app.getVersion(), electron: process.versions.electron, os: `${process.platform} ${os.release()} ${process.arch}`,
                     packaged: app.isPackaged, test: TEST || undefined});
 app.on('child-process-gone', (e, d) => log.warn('служебный процесс завершился', {type: d.type, reason: d.reason, exitCode: d.exitCode}));
-app.on('before-quit', () => log.info('выход'));
+app.on('before-quit', () => { quitting = true; log.info('выход'); });
 
 app.whenReady().then(async () => {
   app.setAboutPanelOptions(Object.assign({applicationVersion: app.getVersion()}, ABOUT));
   setMenu();
+  readyAt = Date.now();
+  HIDDEN = LOGIN_OK && trayLib.startedAtLogin({platform: process.platform, argv: process.argv,
+                                              wasOpenedAtLogin: MAC && app.getLoginItemSettings().wasOpenedAtLogin});
+  if (HIDDEN) { log.info('запуск при входе в систему — без окна'); if (MAC) app.dock.hide(); }
   createWindow();                              // окно сразу — вопрос о папке данных показывается поверх него
-  if (!process.env.HEALTH_SMOKE) app.focus({steal: true});
+  if (!process.env.HEALTH_SMOKE && !HIDDEN) app.focus({steal: true});
   const hadDataDir = !!datadir.readCfg(app.getPath('userData')).dataDir;   // до выбора папки: новичок или обновился
   ROOT = await resolveDataDir();
   if (!ROOT) { log.info('папка данных не выбрана — выход'); app.quit(); return; }
@@ -565,6 +636,7 @@ app.whenReady().then(async () => {
   for (let fmt = datadir.checkFormat(ROOT); !fmt.ok; fmt = datadir.checkFormat(ROOT)) {
     log.warn('папка данных от более новой SEL', {dir: ROOT, format: fmt.format, app: fmt.app});
     if (process.env.HEALTH_SMOKE) { console.log('SMOKE-NEWER ' + JSON.stringify(fmt)); app.quit(); return; }
+    showWin();
     const {response} = await dialog.showMessageBox(win, {type: 'warning', title: 'SEL',
       message: 'Эти данные обновлены более новой версией SEL',
       detail: `Папка: ${ROOT}\nЕё открывала SEL ${fmt.app || 'новее этой'}, а у вас SEL ${app.getVersion()} — она не знает, как теперь ` +
@@ -580,6 +652,8 @@ app.whenReady().then(async () => {
   startNews(hadDataDir);
   protocol.handle('app', serve);
   setupIpc();
+  if (!process.env.HEALTH_SMOKE) createTray();
+  if (LOGIN_OK && !('openAtLogin' in datadir.readCfg(app.getPath('userData')))) saveLogin(true);   // первый запуск с треем — включить
   if (process.env.HEALTH_SMOKE) smoke();
   try {
     profiles.resume(ROOT);                                     // перенос, прерванный в прошлый раз, — довести
@@ -588,6 +662,7 @@ app.whenReady().then(async () => {
     else {
       const old = profiles.oldRootData(ROOT);
       if (old && old.sig !== datadir.readCfg(app.getPath('userData')).oldRootSig && !process.env.HEALTH_SMOKE) {
+        showWin();
         const {response} = await dialog.showMessageBox(win, {type: 'question', title: 'SEL',
           message: 'В папке данных, вне профилей, лежат старые данные',
           detail: `Записей: ${old.rows}. SEL их не показывает — так бывает после запуска старой версии или восстановления копии. ` +
@@ -595,7 +670,7 @@ app.whenReady().then(async () => {
         if (response === 0) firstRun = 'adopt'; else skipOld();
       }
     }
-    if (firstRun) { win.loadURL(`app://h/portal/profile.html?first=${firstRun}`); return; }
+    if (firstRun) { showWin(); win.loadURL(`app://h/portal/profile.html?first=${firstRun}`); return; }
     openStart();
     if (process.env.HEALTH_SMOKE) { if (process.env.HEALTH_SMOKE_UPDATE) await updater.runAll(DATA); return; }
   } catch (e) {                                              // перенос или чтение профилей не удались — не пустое окно, а причина
@@ -603,6 +678,7 @@ app.whenReady().then(async () => {
     const text = `Не получилось открыть данные: ${e.message}\n\nПапка: ${ROOT}\nЕсли её держит другая программа (Finder, OneDrive, ` +
       'антивирус) — закройте её и запустите SEL снова. Перенос продолжится с того места, где остановился; данные не пропадут.';
     if (process.env.HEALTH_SMOKE) { console.log('SMOKE-ERROR ' + text); app.quit(); return; }
+    showWin();
     await dialog.showMessageBox(win, {type: 'error', title: 'SEL', message: 'SEL не может открыть данные', detail: text});
     app.quit(); return;
   }
@@ -611,6 +687,10 @@ app.whenReady().then(async () => {
   else if (firstOpen(PROFILE)) updateAll();
 });
 
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => { if (!tray) app.quit(); });   // с треем окно не закрывается, а прячется
+app.on('second-instance', showWin);              // вторая SEL — показать окно этой
+// Mac: клик в Dock, повторный запуск из Finder. Первый запуск тоже присылает activate — при запуске без окна
+// (вход в систему) первые секунды его не слушаем, иначе окно покажется само
+app.on('activate', () => { if (HIDDEN && Date.now() - readyAt < 5000) return; showWin(); });
 
 module.exports = {connect, finishFatSecret, services, keys, userKey};
