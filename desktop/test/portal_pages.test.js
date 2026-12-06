@@ -65,7 +65,7 @@ test('workouts only on their own page, not on «Восстановление»',
 
 test('page JavaScript parses (data.js + dataset + common + inline code)', () => {
   const head = 'const RAW = {"tables": {}, "meta": {"plan": {}}, "modules": [], "updated": "2026-11-21"};\n' + source('dataset.js');
-  for (const p of [...PAGES, 'settings.html', 'whatsnew.html', 'profile.html']) {
+  for (const p of [...PAGES, 'settings.html', 'whatsnew.html', 'profile.html', 'welcome.html']) {
     const inline = [...source(p).matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n');
     const code = (!PAGES.includes(p) || p === 'photos.html' ? '' : head + '\n' + source('common.js')) + '\n' + inline;
     assert.doesNotThrow(() => new vm.Script(code, {filename: p}), p);
@@ -86,6 +86,44 @@ test('profile.html — the name screen: no menu, name field up to 40, creates th
   assert.ok(h.includes('health.createProfile('));
   assert.ok(h.includes('health.skipAdopt('));
   for (const m of ['migrate', 'new', 'adopt']) assert.ok(h.includes(`${m}:`), m);
+});
+
+// знакомство при первом запуске: видимый текст страницы — разметка вне <script>/<style> (без комментариев) и русские строки в её коде
+function welcomeText(h) {
+  const outside = h.replace(/<(script|style)\b[\s\S]*?<\/\1>|<!--[\s\S]*?-->/g, '');   // комментарии не видны
+  const code = [...h.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n').replace(/(^|\s)\/\/[^\n]*/g, '$1');
+  const strings = [...code.matchAll(/'[^'\n]*'|"[^"\n]*"|`[^`]*`/g)].map(m => m[0]).filter(x => /[а-яё]/i.test(x));
+  return outside + '\n' + strings.join('\n');
+}
+
+test('welcome.html — three steps, no menu, no technical words', () => {
+  const h = source('welcome.html');
+  for (const s of ['id="step1"', 'id="step2"', 'id="step3"', 'Добро пожаловать в SEL', 'Как вас зовут?', 'Подключите сервисы',
+                   'У меня уже есть данные SEL', 'createProfile(', '{stay: true}', 'pickFolder(', 'welcomeDone(', 'connect(', 'codeEntered('])
+    assert.ok(h.includes(s), s);
+  assert.ok(!h.includes('<nav') && !h.includes('id="nav"'), 'меню на знакомстве нет');
+  assert.match(h, /<input[^>]*maxlength="40"[^>]*autofocus|<input[^>]*autofocus[^>]*maxlength="40"/);
+  const text = welcomeText(h);
+  assert.ok(text.includes('Добро пожаловать в SEL') && text.includes('Код со страницы FatSecret:'), 'видимый текст собран');
+  // слова с начала: «ключ» внутри «Подключить» — не технический
+  assert.doesNotMatch(text, /(?<![а-яё])(папк[аеиу] данных|ключ|профил|CSV|токен)/i);
+  // без приложения — сообщение; профиль уже открыт («Назад», ⌘R) — сразу сводка
+  assert.ok(h.includes('Знакомство есть только в приложении SEL'));
+  assert.match(h, /profiles\(\)\.then\(i => \{ if \(i\.current\) location\.replace\('dashboard\.html'\)/);
+  // мост и main.js: имена каналов совпадают; с экрана знакомства «Готово» ведёт на сводку
+  const pre = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
+  for (const ch of ["'health:pickFolder'", "'health:welcomeDone'", "'health:welcomeInfo'"]) assert.ok(pre.includes(ch), ch);
+  assert.ok(pre.includes("createProfile: (name, opts) => ipcRenderer.invoke('health:profileCreate', name, opts)"));
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  for (const ch of ["ipc('health:pickFolder'", "ipc('health:welcomeDone'", "ipc('health:welcomeInfo'", "'/welcome.html'", 'app://h/portal/welcome.html'])
+    assert.ok(main.includes(ch), ch);
+});
+
+test('welcome.html — services without an app key are hidden, oob shows the code field', () => {
+  const h = source('welcome.html');
+  assert.ok(h.includes('hasKey'));
+  assert.ok(h.includes('oob'));
+  for (const s of ['FatSecret — питание и вес', 'Whoop — сон и тренировки', 'Можно позже — в „Настройках“']) assert.ok(h.includes(s), s);
 });
 
 test('settings are only about the open profile: no profiles card there (it is a window from the menu); photos report writing', () => {

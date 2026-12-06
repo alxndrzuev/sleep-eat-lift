@@ -26,11 +26,16 @@ contextBridge.exposeInMainWorld('health', {
   // профили: список, переключить, создать, переименовать, удалить; вес вручную (окно загрузки фото)
   profiles: () => ipcRenderer.invoke('health:profiles'),
   switchProfile: id => ipcRenderer.invoke('health:profileSwitch', id),
-  createProfile: name => ipcRenderer.invoke('health:profileCreate', name),
+  // opts.stay — знакомство: профиль создать и открыть, окно остаётся на знакомстве (шаг «Подключите сервисы»)
+  createProfile: (name, opts) => ipcRenderer.invoke('health:profileCreate', name, opts),
   renameProfile: (id, name) => ipcRenderer.invoke('health:profileRename', id, name),
   removeProfile: id => ipcRenderer.invoke('health:profileRemove', id),
   profileInfo: id => ipcRenderer.invoke('health:profileInfo', id),
   skipAdopt: () => ipcRenderer.invoke('health:profileSkipAdopt'),
+  // знакомство при первом запуске: где лежат данные, «У меня уже есть данные SEL» (выбор папки), «Готово» → сводка
+  welcomeInfo: () => ipcRenderer.invoke('health:welcomeInfo'),
+  pickFolder: () => ipcRenderer.invoke('health:pickFolder'),
+  welcomeDone: () => ipcRenderer.invoke('health:welcomeDone'),
   setWeight: (date, kg) => ipcRenderer.invoke('health:weight', date, kg),
   openExternal: url => ipcRenderer.invoke('health:external', url),
   // «Поделиться» PDF (неделя питания): HTML отчёта и имя файла → {ok, saved?, canceled?} | {ok: false, error}

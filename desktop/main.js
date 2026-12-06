@@ -310,13 +310,17 @@ async function askDataDir({missing = null, change = false} = {}) {
   }
 }
 
-/** Папка данных при запуске: сохранённая → она; нет или пропала → спросить. null — пользователь выбрал «Выйти». */
+/** Папка данных при запуске: сохранённая → она; новичок (настроек нет) → по умолчанию, без вопроса; пропала → спросить.
+ *  null — пользователь выбрал «Выйти». */
 async function resolveDataDir() {
   if (ROOT) return ROOT;
   const cur = datadir.current(app.getPath('userData'));
   if (cur.dir) return cur.dir;
   const first = datadir.firstDir(cur, app.getPath('documents'));   // самый первый запуск — без вопроса
-  if (first) { datadir.save(app.getPath('userData'), first); log.info('папка данных по умолчанию', {dir: first}); return first; }
+  if (first) {                                 // создать сразу: ушёл со знакомства — в следующий раз не «папка не найдена»
+    try { fs.mkdirSync(first, {recursive: true}); } catch (e) { log.warn('папка данных не создана', e); }   // причину покажет открытие данных
+    datadir.save(app.getPath('userData'), first); log.info('папка данных по умолчанию', {dir: first}); return first;
+  }
   showWin();                                   // запущены при входе в систему — без окна вопрос не увидеть
   const d = await askDataDir({missing: cur.missing});
   if (d) datadir.save(app.getPath('userData'), d);
@@ -446,7 +450,7 @@ function openProfile(id) {
   log.info('профиль открыт', {profile: id});
 }
 
-/** Переключиться на профиль: окно — на ту же страницу (с экрана имени — на сводку), обновить его данные. */
+/** Переключиться на профиль: окно — на ту же страницу (с экрана имени и знакомства — на сводку), обновить его данные. */
 function useProfile(id) {
   const why = lockReason();
   if (why) throw new Error(why);
@@ -454,18 +458,28 @@ function useProfile(id) {
   const wasFirst = !DATA || firstRun;
   firstRun = null;
   openProfile(id);
-  if (wasFirst || win.webContents.getURL().includes('/profile.html')) {
-    win.webContents.once('did-finish-load', () => win.webContents.navigationHistory.clear());   // «Назад» — не на экран имени
+  const url = win.webContents.getURL();
+  if (wasFirst || url.includes('/profile.html') || url.includes('/welcome.html')) {
+    win.webContents.once('did-finish-load', () => win.webContents.navigationHistory.clear());   // «Назад» — не на экран имени или знакомство
     win.loadURL(START);
   } else reload();
   if (firstOpen(id)) updateAll();
   return {id};
 }
 
-/** «Создать»: на экране имени — перенос данных 1.x или старых из корня; иначе новый пустой профиль. */
-function createProfile(name) {
+/** «Создать»: на экране имени — перенос данных 1.x или старых из корня; иначе новый пустой профиль.
+ *  Знакомство (opts.stay, новичок): профиль создать и открыть, окно остаётся на знакомстве — сводка и загрузка по «Готово». */
+function createProfile(name, opts = {}) {
   if (!firstRun && lockReason()) throw new Error(lockReason());
   const t = today();
+  if (opts && opts.stay === true && firstRun === 'new') {
+    const {id} = profiles.create(ROOT, name, t);
+    log.info('профиль создан (знакомство)', {profile: id});
+    openProfile(id);
+    firstRun = null;
+    pushStatus();
+    return {id};
+  }
   const r = firstRun === 'migrate' ? profiles.migrate(ROOT, name, t)
           : firstRun === 'adopt' ? profiles.adoptOld(ROOT, name, t) : profiles.create(ROOT, name, t);
   log.info(firstRun === 'migrate' ? 'профиль создан из данных 1.x' : firstRun === 'adopt' ? 'профиль создан из старых данных' : 'профиль создан', {profile: r.id});
@@ -496,6 +510,14 @@ function openStart() {
   openProfile(profiles.pick(ROOT, process.env.HEALTH_PROFILE || datadir.readCfg(app.getPath('userData')).profile));
   win.loadURL(START);
   return {id: PROFILE};
+}
+
+/** Перезапустить SEL (сменилась папка данных). */
+function relaunch() {
+  // Windows portable: process.execPath — распакованная во временную папку копия, её убирают при выходе; запускаем сам exe
+  app.relaunch(Object.assign({args: trayLib.relaunchArgs(process.argv)},
+                             process.env.PORTABLE_EXECUTABLE_FILE ? {execPath: process.env.PORTABLE_EXECUTABLE_FILE} : {}));
+  app.exit(0);
 }
 
 function setupIpc() {
@@ -542,10 +564,7 @@ function setupIpc() {
     if (lockReason()) return {ok: false, error: lockReason()};   // пока шёл выбор, началось обновление или вход
     datadir.save(app.getPath('userData'), d);
     log.info('папка данных сменена — перезапуск', {dir: d});
-    // Windows portable: process.execPath — распакованная во временную папку копия, её убирают при выходе; запускаем сам exe
-    app.relaunch(Object.assign({args: trayLib.relaunchArgs(process.argv)},
-                               process.env.PORTABLE_EXECUTABLE_FILE ? {execPath: process.env.PORTABLE_EXECUTABLE_FILE} : {}));
-    app.exit(0);
+    relaunch();
     return {ok: true};
   });
   ipc('health:photos', (op, rel, bytes) => {
@@ -556,7 +575,24 @@ function setupIpc() {
   // профили: список и текущий, переключить, создать (на экране имени — перенос данных), переименовать, удалить
   ipc('health:profiles', () => ({list: profiles.list(ROOT).map(p => ({id: p.id, name: p.name})), current: PROFILE, locked: lockReason()}));
   ipc('health:profileSwitch', id => answer(() => useProfile(String(id))));
-  ipc('health:profileCreate', name => answer(() => createProfile(String(name ?? ''))));
+  ipc('health:profileCreate', (name, opts) => answer(() => createProfile(String(name ?? ''), {stay: !!(opts && opts.stay === true)})));
+  // знакомство: где лежат данные (папка по умолчанию — по-человечески), уже есть данные SEL (переустановка), «Готово»
+  ipc('health:welcomeInfo', () => {
+    const def = datadir.defaultDir(process.env.HEALTH_DOCUMENTS || app.getPath('documents'));
+    return {where: ROOT === def ? (MAC ? 'Документы/SEL' : 'Документы\\SEL') : ROOT};
+  });
+  ipc('health:pickFolder', async () => {
+    const r = await dialog.showOpenDialog(win, {title: 'Данные SEL', buttonLabel: 'Выбрать', properties: ['openDirectory'],
+      defaultPath: app.getPath('documents')});
+    if (r.canceled || !r.filePaths.length) return {ok: false};
+    const p = datadir.fromPicked(r.filePaths[0]);
+    if (!p.existing) return {ok: false, error: 'В этой папке нет данных SEL'};
+    if (!TEST) datadir.save(app.getPath('userData'), p.dir);
+    log.info('знакомство: выбраны прежние данные — перезапуск', {dir: p.dir});
+    relaunch();
+    return {ok: true};
+  });
+  ipc('health:welcomeDone', () => answer(() => useProfile(PROFILE)));
   ipc('health:profileRename', (id, name) => answer(() => { profiles.rename(ROOT, String(id), String(name ?? '')); pushStatus(); }));
   ipc('health:profileRemove', id => answer(() => removeProfile(String(id))));
   ipc('health:profileInfo', id => { const d = profiles.dir(ROOT, String(id)), m = profiles.readMeta(ROOT, String(id));
@@ -770,7 +806,7 @@ app.whenReady().then(async () => {
   try {
     profiles.resume(ROOT);                                     // перенос, прерванный в прошлый раз, — довести
     if (profiles.needsMigration(ROOT)) firstRun = 'migrate';   // данные 1.x в корне: спросить имя и перенести
-    else if (!profiles.list(ROOT).length) firstRun = 'new';   // новичок: спросить имя
+    else if (!profiles.list(ROOT).length) firstRun = 'new';   // новичок: знакомство (имя, сервисы)
     else {
       const old = profiles.oldRootData(ROOT);
       if (old && old.sig !== datadir.readCfg(app.getPath('userData')).oldRootSig && !process.env.HEALTH_SMOKE) {
@@ -782,7 +818,11 @@ app.whenReady().then(async () => {
         if (response === 0) firstRun = 'adopt'; else skipOld();
       }
     }
-    if (firstRun) { if (!process.env.HEALTH_SMOKE) showWin(); win.loadURL(`app://h/portal/profile.html?first=${firstRun}`); return; }
+    if (firstRun) {                                          // новичок — знакомство; перенос и старые данные — экран имени
+      if (!process.env.HEALTH_SMOKE) showWin();
+      win.loadURL(firstRun === 'new' ? 'app://h/portal/welcome.html' : `app://h/portal/profile.html?first=${firstRun}`);
+      return;
+    }
     openStart();
     if (process.env.HEALTH_SMOKE) { if (process.env.HEALTH_SMOKE_UPDATE) await updater.runAll(DATA); return; }
   } catch (e) {                                              // перенос или чтение профилей не удались — не пустое окно, а причина

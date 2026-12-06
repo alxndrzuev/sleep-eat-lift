@@ -440,3 +440,12 @@ test('«Фото»: one arm not measured → «нет замера» naming that
   has(left, '>1 сент. 2026</text>');                                // подписи оси графиков — по-русски
   hasNot(left, '>2026-09-01</text>');
 });
+
+test('welcome.html: draws without errors; outside the app — step 1 and a message, steps 2–3 hidden', {skip}, () => {
+  const dom = data().page('welcome.html');
+  has(dom, 'Добро пожаловать в SEL');
+  has(dom, 'Знакомство есть только в приложении SEL');                // без window.health
+  has(dom, 'class="sellogo"');                                       // логотип нарисован — скрипт страницы дошёл до конца
+  assert.match(dom, /id="step2"[^>]*hidden/);
+  assert.match(dom, /id="step3"[^>]*hidden/);
+});

@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Знакомство · SEL</title>
+<link rel="stylesheet" href="common.css">
+<style>
+.box{max-width:520px;margin:60px auto 0}
+.card{background:var(--surface-1);border:1px solid var(--border);border-radius:12px;padding:20px 22px;margin-top:18px}
+.card h2{font-size:18px;margin:0 0 6px}
+.card p{color:var(--text-secondary);margin:0 0 14px}
+.row{display:flex;gap:10px}
+.row input{flex:1;font:inherit;font-size:15px;color:var(--text-primary);background:var(--page);border:1px solid var(--border);border-radius:8px;padding:7px 10px}
+.btn{font:inherit;border:1px solid var(--series-1);background:var(--series-1);color:#fff;font-weight:600;border-radius:8px;padding:7px 16px;cursor:pointer}
+.btn:disabled{opacity:.5;cursor:default}
+.link{display:block;background:none;border:0;padding:0;margin-top:12px;font:inherit;color:var(--text-secondary);text-decoration:underline;cursor:pointer}
+.err{color:var(--critical);margin-top:10px;min-height:1.2em}
+.svc{display:flex;align-items:center;gap:10px;margin:12px 0}
+.svc .what{flex:1}
+.svc .ok{color:var(--good);font-weight:600}
+.code{margin:0 0 12px}
+.code label{display:block;color:var(--text-secondary);margin-bottom:6px}
+.later{margin-top:14px!important}
+</style>
+</head>
+<body>
+<div class="viz-root"><div class="wrap"><div class="box">
+<div id="logo"></div>
+<!-- шаг 1: привет и где данные; переустановка — «У меня уже есть данные SEL» (выбор папки, SEL перезапустится) -->
+<div class="card" id="step1">
+  <h2>Добро пожаловать в SEL</h2>
+  <p>Сон · питание · тренировки — в одном месте.</p>
+  <p id="whereRow" hidden>Данные хранятся только у вас: <span id="where"></span></p>
+  <button class="btn" id="start">Начать</button>
+  <button class="link" id="have">У меня уже есть данные SEL</button>
+  <div class="err" id="err1"></div>
+</div>
+<!-- шаг 2: имя (создаётся профиль, окно остаётся здесь) -->
+<div class="card" id="step2" hidden>
+  <h2>Как вас зовут?</h2>
+  <form class="row" id="form"><input id="name" maxlength="40" autocomplete="off" placeholder="Например, Маша" autofocus>
+    <button class="btn" id="next">Дальше</button></form>
+  <div class="err" id="err2"></div>
+</div>
+<!-- шаг 3: сервисы (без ключа в этой сборке — строки нет); «Готово» — на сводку -->
+<div class="card" id="step3" hidden>
+  <h2>Подключите сервисы</h2>
+  <div id="fatsecret" hidden>
+    <div class="svc"><span class="what">FatSecret — питание и вес</span><span class="ok" hidden>✓</span>
+      <button class="btn connect">Подключить</button></div>
+    <div class="code" hidden><label for="fscode">Код со страницы FatSecret:</label>
+      <div class="row"><input id="fscode" autocomplete="off"><button class="btn" id="fscodebtn">Готово</button></div></div>
+  </div>
+  <div id="whoop" hidden>
+    <div class="svc"><span class="what">Whoop — сон и тренировки</span><span class="ok" hidden>✓</span>
+      <button class="btn connect">Подключить</button></div>
+  </div>
+  <p class="later">Можно позже — в „Настройках“</p>
+  <button class="btn" id="done">Готово</button>
+  <div class="err" id="err3"></div>
+</div>
+</div></div></div>
+<script src="nav.js"></script>     <!-- меню на этой странице нет: только логотип и тема -->
+<script>
+(function () {
+  const $ = s => document.querySelector(s);
+  $('#logo').innerHTML = Nav.logo(56);
+  const H = window.health;
+  if (!H) { $('#err1').textContent = 'Знакомство есть только в приложении SEL'; $('#start').disabled = $('#have').disabled = true; return; }
+  // профиль уже открыт («Назад» или ⌘R после знакомства) — знакомство не нужно
+  H.profiles().then(i => { if (i.current) location.replace('dashboard.html'); });
+  H.welcomeInfo().then(i => { $('#where').textContent = i.where; $('#whereRow').hidden = !i.where; });
+
+  const step = n => { for (const k of [1, 2, 3]) $('#step' + k).hidden = k !== n; };
+
+  // шаг 1
+  $('#start').onclick = () => { step(2); $('#name').focus(); };
+  $('#have').onclick = async () => {
+    $('#err1').textContent = '';
+    const r = await H.pickFolder();                      // данные есть — SEL перезапустится с ними
+    if (r && !r.ok && r.error) $('#err1').textContent = r.error;
+  };
+
+  // шаг 2
+  $('#form').onsubmit = async e => {
+    e.preventDefault();
+    $('#next').disabled = true; $('#err2').textContent = '';
+    const r = await H.createProfile($('#name').value, {stay: true});
+    if (!r.ok) { $('#err2').textContent = r.error; $('#next').disabled = false; return; }
+    // после подключения SEL загружает данные и перезагружает окно — здесь не надо: иначе со знакомства уйдём на сводку
+    window.selEditing = true;
+    step(3);
+    H.status().then(show); H.onStatus(show);
+  };
+
+  // шаг 3
+  const busy = {fatsecret: false, whoop: false};
+  let codeBusy = false, last = null;
+  function show(s) {
+    last = s;
+    const any = busy.fatsecret || busy.whoop || codeBusy || s.updating;
+    for (const name of ['fatsecret', 'whoop']) {
+      const v = (s.services || {})[name] || {}, box = $('#' + name), btn = box.querySelector('.connect');
+      box.hidden = v.hasKey === false || !(name in (s.services || {}));
+      box.querySelector('.ok').hidden = !v.connected;
+      btn.hidden = !!v.connected;
+      btn.disabled = any;
+      btn.textContent = busy[name] ? 'Подключаю…' : 'Подключить';
+    }
+    const fsv = (s.services || {}).fatsecret || {};
+    $('#fatsecret .code').hidden = !s.oob || !!fsv.connected;            // вход «по коду»: код со страницы FatSecret
+    $('#fscodebtn').disabled = any;
+    $('#done').disabled = any;
+    $('#done').textContent = s.updating ? 'Загружаю данные…' : 'Готово';
+  }
+  function redraw() { if (last) show(last); H.status().then(show); }
+  for (const name of ['fatsecret', 'whoop']) {
+    $('#' + name + ' .connect').onclick = async () => {
+      if (busy.fatsecret || busy.whoop) return;
+      busy[name] = true; $('#err3').textContent = ''; redraw();
+      try {
+        const r = await H.connect(name);
+        if (r && !r.ok && r.error) $('#err3').textContent = r.error;   // отмена или «ждём код» — без сообщения
+      } finally { busy[name] = false; redraw(); }
+    };
+  }
+  $('#fscodebtn').onclick = async () => {
+    if (codeBusy) return;
+    codeBusy = true; $('#err3').textContent = ''; redraw();
+    try {
+      const r = await H.codeEntered($('#fscode').value);
+      if (r && r.ok) $('#fscode').value = '';
+      else if (r && r.error) $('#err3').textContent = r.error;
+    } finally { codeBusy = false; redraw(); }
+  };
+  $('#done').onclick = async () => {
+    $('#done').disabled = true; $('#err3').textContent = '';
+    const r = await H.welcomeDone();                     // при успехе приложение откроет сводку
+    if (!r.ok) { $('#err3').textContent = r.error; $('#done').disabled = false; }
+  };
+})();
+</script>
+</body>
+</html>
