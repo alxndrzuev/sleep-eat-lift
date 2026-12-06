@@ -52,6 +52,7 @@
       "scale.js",
       "scalectl.js",
       "tray.js",
+      "placement.js",
       "share.js",
       "tray/*.png",
       "log.js",
