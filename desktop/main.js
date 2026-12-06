@@ -20,6 +20,7 @@ const updaterLib = require('./updater');
 const settings = require('./settings');
 const photosfs = require('./photosfs');
 const datadir = require('./datadir');
+const placement = require('./placement');
 const profiles = require('./profiles');
 const alcohol = require('./alcohol');
 const secretsFile = require('./secrets');
@@ -689,6 +690,36 @@ app.on('child-process-gone', (e, d) => log.warn('служебный процес
 function cleanShared() { try { share.clean(); } catch (e) { log.warn('временные PDF не удалены', e); } }
 app.on('before-quit', () => { quitting = true; log.info('выход'); cleanShared(); });
 
+/** Mac: SEL открыта не из «Программ» (образ диска, «Загрузки») — предложить переехать; при успехе Electron сам перезапустит SEL. */
+async function offerMoveToApplications() {
+  const userData = app.getPath('userData');
+  if (!placement.offerMove({platform: process.platform, packaged: app.isPackaged, inApps: MAC && app.isInApplicationsFolder(),
+    atLogin: HIDDEN, check: TEST || !!process.env.HEALTH_SMOKE, dontAsk: !!datadir.readCfg(userData).noMovePrompt})) return;
+  const {response, checkboxChecked} = await dialog.showMessageBox({type: 'question', title: 'SEL',
+    message: 'Переместить SEL в папку „Программы“?',
+    detail: 'Так SEL будет на месте после перезагрузки Mac и сможет запускаться сама при входе в систему.',
+    buttons: ['Переместить', 'Не сейчас'], defaultId: 0, cancelId: 1, checkboxLabel: 'Больше не спрашивать'});
+  if (checkboxChecked) datadir.saveCfg(userData, {noMovePrompt: true});
+  if (response !== 0) { log.info('переезд в Программы', {result: 'отказ'}); return; }
+  const conflictHandler = type => {
+    if (type === 'existsAndRunning') return true;
+    const v = placement.bundleVersion('/Applications/SEL.app');
+    if (!placement.newer(v, app.getVersion())) return true;
+    const r = dialog.showMessageBoxSync({type: 'question', title: 'SEL',
+      message: `В „Программах“ SEL новее (${v}). Заменить её этой (${app.getVersion()})?`,
+      buttons: ['Не заменять', 'Заменить'], defaultId: 0, cancelId: 0});
+    return r === 1;
+  };
+  try {
+    app.moveToApplicationsFolder({conflictHandler});
+    log.info('переезд в Программы', {result: 'выполнен или отменён'});
+  } catch (e) {
+    log.warn('не перемещено в Программы', e);
+    await dialog.showMessageBox({type: 'warning', title: 'SEL', message: 'Не получилось переместить SEL',
+      detail: e.message + '\nSEL продолжит работать отсюда.'});
+  }
+}
+
 app.whenReady().then(async () => {
   app.setAboutPanelOptions(Object.assign({applicationVersion: app.getVersion()}, ABOUT));
   cleanShared();
@@ -697,6 +728,7 @@ app.whenReady().then(async () => {
   HIDDEN = LOGIN_OK && trayLib.startedAtLogin({platform: process.platform, argv: process.argv,
                                               wasOpenedAtLogin: MAC && app.getLoginItemSettings().wasOpenedAtLogin});
   if (HIDDEN) { log.info('запуск при входе в систему — без окна'); if (MAC) app.dock.hide(); }
+  await offerMoveToApplications();             // до окна: вопрос без родителя; при успехе SEL перезапустится из «Программ»
   createWindow();                              // окно сразу — вопрос о папке данных показывается поверх него
   if (!process.env.HEALTH_SMOKE && !HIDDEN) app.focus({steal: true});
   const hadDataDir = !!datadir.readCfg(app.getPath('userData')).dataDir;   // до выбора папки: новичок или обновился
@@ -725,8 +757,11 @@ app.whenReady().then(async () => {
   protocol.handle('app', serve);
   setupIpc();
   if (!process.env.HEALTH_SMOKE) createTray();
-  const loginCfg = datadir.readCfg(app.getPath('userData')).openAtLogin;
-  if (LOGIN_OK && loginCfg === undefined) saveLogin(true);   // первый запуск с треем — включить
+  const cfg = datadir.readCfg(app.getPath('userData')), loginCfg = cfg.openAtLogin;
+  // автозапуск — только с постоянного места: из образа диска или «Загрузок» после перезагрузки он не найдётся
+  const stablePlace = placement.stable({platform: process.platform, inApps: MAC && app.isInApplicationsFolder(),
+    dontAsk: !!cfg.noMovePrompt, execPath: process.execPath});
+  if (LOGIN_OK && loginCfg === undefined && stablePlace) saveLogin(true);   // первый запуск с треем — включить
   // Windows: у новой версии другой portable-exe — запись автозапуска переводим на него (выключенный не включаем)
   else if (LOGIN_OK && loginCfg === true && process.platform === 'win32') saveLogin(true);
   if (process.env.HEALTH_SMOKE) smoke();
