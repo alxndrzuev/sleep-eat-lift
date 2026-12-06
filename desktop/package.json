@@ -13,7 +13,7 @@
     "start": "electron .",
     "test": "node --test test/",
     "release": "node scripts/release.js",
-    "dist:mac": "node scripts/prepare.js mac && electron-builder --mac -c.directories.output=\"$HOME/Library/Caches/sleep-eat-lift-build\" && node scripts/collect.js mac",
+    "dist:mac": "node scripts/prepare.js mac && electron-builder --mac -c.directories.output=\"$HOME/Library/Caches/sleep-eat-lift-build\" && node scripts/dmg_window.js && node scripts/collect.js mac",
     "app:mac": "npm run dist:mac && node scripts/install.js",
     "dist:win": "node scripts/prepare.js win && electron-builder --win -c.directories.output=\"$HOME/Library/Caches/sleep-eat-lift-build\" && node scripts/collect.js win"
   },
@@ -120,10 +120,10 @@
           "name": "Программы"
         },
         {
-          "x": 330,
-          "y": 312,
+          "x": 530,
+          "y": 318,
           "type": "file",
-          "path": "build/Если SEL не открывается.png"
+          "path": "build/dmg-out/Как открыть SEL.png"
         }
       ],
       "writeUpdateInfo": false

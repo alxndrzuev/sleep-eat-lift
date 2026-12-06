@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- Картинка «Если SEL не открывается» для Windows — исходник build/Если SEL не открывается (Windows).png (1200×900):
+     node scripts/dmg_art.js; сборка Windows кладёт её в dist/<версия>/ рядом с exe — отправлять вместе.
+     Шаги — схемы, не снимки экрана; надписи SmartScreen — те, что Windows 10 и 11 пишут по-русски. -->
+<html lang="ru"><head><meta charset="utf-8">
+<link rel="stylesheet" href="help.css">
+<style>
+  /* окно SmartScreen — синее, текст белый */
+  .ss { position: absolute; left: 18px; right: 18px; top: 22px; bottom: 22px; background: #0f5fb4; border-radius: 10px;
+    box-shadow: 0 6px 18px rgba(0,0,0,.16); padding: 18px 20px; box-sizing: border-box; color: #fff; }
+  .ss .h { font-size: 17px; font-weight: 600; line-height: 1.25; margin-bottom: 12px; }
+  .ss .l { height: 8px; border-radius: 4px; background: rgba(255,255,255,.45); margin-bottom: 8px; }
+  .ss .more { display: inline-block; margin-top: 8px; font-size: 15px; text-decoration: underline; padding: 3px 8px;
+    border-radius: 6px; box-shadow: 0 0 0 4px rgba(127,119,221,.75); background: rgba(255,255,255,.12); }
+  .ss .btns { position: absolute; right: 20px; bottom: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  .ss .b { border: 2px solid #fff; font-size: 14px; padding: 6px 12px; white-space: nowrap; }
+  .ss .b.main { background: #fff; color: #0f5fb4; font-weight: 600; box-shadow: 0 0 0 4px rgba(127,119,221,.75); }
+  .ss .b.dim { opacity: .55; }
+  /* «Проводник»: папка «Документы» и файл SEL */
+  .ex { position: absolute; left: 18px; right: 18px; top: 22px; bottom: 22px; background: #fff; border-radius: 10px;
+    box-shadow: 0 6px 18px rgba(0,0,0,.12); overflow: hidden; }
+  .ex .top { height: 40px; border-bottom: 1px solid #e4e2dc; display: flex; align-items: center; padding-left: 16px; gap: 10px;
+    font-size: 16px; color: #52514e; }
+  .file { position: absolute; left: 50%; top: 66px; margin-left: -60px; width: 120px; text-align: center; font-size: 14px; }
+  .file .ico { width: 76px; height: 76px; margin: 0 auto 8px; border-radius: 18px; background: #fcfcfb;
+    border: 2px solid #e4e2dc; display: flex; align-items: center; justify-content: center; gap: 5px;
+    box-shadow: 0 0 0 4px rgba(127,119,221,.45); }
+  .file .ico i { width: 14px; height: 14px; border-radius: 4px; display: block; }
+</style></head>
+<body>
+  <header>
+    <div class="tiles"><i style="background:#7F77DD"></i><i style="background:#1D9E75"></i><i style="background:#D85A30"></i></div>
+    <h1>Если SEL не открывается</h1>
+    <p class="lead">У SEL нет платной цифровой подписи, поэтому при первом запуске Windows её останавливает.
+      Разрешить SEL нужно один раз для каждой новой версии — дальше она открывается как обычно.</p>
+  </header>
+  <div class="steps">
+    <div class="step">
+      <div class="n">1</div>
+      <div class="pic">
+        <div class="ex">
+          <div class="top">
+            <svg width="22" height="18" viewBox="0 0 22 18"><path d="M1 3 a2 2 0 0 1 2-2 h5 l2 2 h9 a2 2 0 0 1 2 2 v10 a2 2 0 0 1-2 2 H3 a2 2 0 0 1-2-2 Z" fill="#f2c14e"/></svg>
+            Документы
+          </div>
+          <div class="file">
+            <div class="ico"><i style="background:#7F77DD"></i><i style="background:#1D9E75"></i><i style="background:#D85A30"></i></div>
+            SEL
+          </div>
+        </div>
+      </div>
+      <div class="txt">Сохраните файл SEL в постоянное место — например, в <b>„Документы“</b> — и дважды щёлкните его. Устанавливать ничего не нужно.</div>
+    </div>
+    <div class="step">
+      <div class="n">2</div>
+      <div class="pic">
+        <div class="ss">
+          <div class="h">Система Windows защитила ваш компьютер</div>
+          <div class="l" style="width:92%"></div><div class="l" style="width:78%"></div><div class="l" style="width:40%"></div>
+          <div class="more">Подробнее</div>
+          <div class="btns"><div class="b">Не выполнять</div></div>
+        </div>
+      </div>
+      <div class="txt">Windows покажет синее окно „Система Windows защитила ваш компьютер“. Нажмите <b>„Подробнее“</b>.</div>
+    </div>
+    <div class="step">
+      <div class="n">3</div>
+      <div class="pic">
+        <div class="ss">
+          <div class="h">Система Windows защитила ваш компьютер</div>
+          <div class="l" style="width:92%"></div><div class="l" style="width:62%"></div>
+          <div class="btns"><div class="b main">Выполнить в любом случае</div><div class="b dim">Не выполнять</div></div>
+        </div>
+      </div>
+      <div class="txt">Внизу появится кнопка <b>„Выполнить в любом случае“</b> — нажмите её. Это нужно один раз для каждой новой версии SEL.</div>
+    </div>
+  </div>
+</body></html>

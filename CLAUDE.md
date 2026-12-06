@@ -60,7 +60,7 @@ photo-bench-own/         ← всё из своих снимков для photos
 secrets/                 ← ключи приложений FatSecret, Whoop (*_app.json) для разработки и сборки (desktop/keys.js) — не в git
                            (.gitignore, public_check), не показывать в чате; токенов людей здесь нет — они в профилях.
                            В git worktree этих папок нет — собирать из основной папки проекта
-dist/                    ← собранные приложения (не в git): dist/<версия>/ — release-notes.md + dmg Mac + exe Windows;
+dist/                    ← собранные приложения (не в git): dist/<версия>/ — release-notes.md + dmg Mac + exe Windows с картинкой-подсказкой;
                            dist/dev/ — проверочная сборка, пока есть «Не выпущено» (scripts/dist.js, тест)
 ```
 
@@ -99,11 +99,11 @@ dist/                    ← собранные приложения (не в gi
   настоящая папка данных (формат, если есть), scripts/; `RENDER=1 npm test` — ещё и отрисовка страниц в Chrome.
   Эталоны прежних Python-скриптов — `desktop/test/fixtures`; окно без клика —
   `HEALTH_DOCUMENTS=<папка> HEALTH_SMOKE=1 [HEALTH_PAGE=… HEALTH_SMOKE_JS=… HEALTH_SMOKE_SHOT=…] npx electron .`
-- Сборка: `cd desktop && npm run dist:mac` → `dist/<версия>/SEL-<версия>-mac.dmg` (универсальный arm64+x64, один файл) + `release-notes.md`; картинки окна dmg и подсказка «Если SEL не открывается.png» — `desktop/build/`, рисует `desktop/scripts/dmg_art.js` из `build/dmg/*.html` (ad-hoc подпись; собирается в
+- Сборка: `cd desktop && npm run dist:mac` → `dist/<версия>/SEL-<версия>-mac.dmg` (универсальный arm64+x64, один файл) + `release-notes.md`; картинки окна dmg, подсказки «Если SEL не открывается» (Mac и Windows) и значок подсказки — `desktop/build/`, рисует `desktop/scripts/dmg_art.js` из `build/dmg/*.html`; подсказке в dmg значок и скрытый «.png» ставит `scripts/help_file.js` (из prepare.js), окно 660×420 при фоне с запасом — `scripts/dmg_window.js` после electron-builder (ad-hoc подпись; собирается в
   ~/Library/Caches/sleep-eat-lift-build — в «Документах» codesign падает). `desktop/scripts/install.js` (`npm run app:mac`) ставит из dmg (hdiutil attach → копия → detach). Ключи приложений берёт из `secrets/` проекта
   (не в git): FatSecret — `fatsecret_app.json` (обязателен), Whoop — `whoop_app.json`.
-  Windows — `npm run dist:win` (с этого Mac, без Wine) → `dist/<версия>/SEL-<версия>-win-x64.exe` (portable, без подписи — SmartScreen
-  предупредит; запуск exe здесь не проверить — нужна Windows). Меню обеих систем — `menu.js` (тест).
+  Windows — `npm run dist:win` (с этого Mac, без Wine) → `dist/<версия>/SEL-<версия>-win-x64.exe` + картинка «Если SEL не открывается (Windows).png» (portable, без подписи — SmartScreen
+  предупредит, картинка объясняет; запуск exe здесь не проверить — нужна Windows). Меню обеих систем — `menu.js` (тест).
   Проверка приватности после сборки встроена. Каждый модуль, который подключает main.js, — в `build.files` (тест)
 - **Правило: функционал готов (тесты прошли, коммит) — сразу `cd desktop && npm run app:mac`**, не спрашивая: сборка →
   открытое SEL закрывается → новое ставится в /Applications (вместо старого) → открывается для проверки. Сказать

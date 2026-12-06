@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- Значок картинки «Как открыть SEL» в окне установки (dmg) — исходник build/help-icon.png (1024×1024, прозрачные углы):
+     node scripts/dmg_art.js. На файл его ставит scripts/help_file.js перед сборкой Mac (без него Finder рисует безликий «PNG»). -->
+<html lang="ru"><head><meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 1024px; height: 1024px; overflow: hidden; background: transparent; }
+  body { font-family: -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; position: relative; }
+  .page { position: absolute; left: 152px; top: 112px; width: 720px; height: 800px; box-sizing: border-box;
+    background: #fcfcfb; border-radius: 64px; border: 6px solid #e4e2dc;
+    box-shadow: 0 18px 40px rgba(0,0,0,.18); padding: 84px 76px 0; }
+  .tiles { display: flex; gap: 22px; margin-bottom: 70px; }
+  .tiles i { width: 64px; height: 64px; border-radius: 18px; display: block; }
+  .row { display: flex; align-items: center; gap: 40px; margin-bottom: 64px; }
+  .n { flex: none; width: 112px; height: 112px; border-radius: 50%; background: #7F77DD; color: #fff; font-size: 70px;
+    font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .bars { flex: 1; }
+  .bars div { height: 34px; border-radius: 17px; background: #dcdad3; }
+  .bars div + div { margin-top: 22px; }
+</style></head>
+<body>
+  <div class="page">
+    <div class="tiles"><i style="background:#7F77DD"></i><i style="background:#1D9E75"></i><i style="background:#D85A30"></i></div>
+    <div class="row"><div class="n">1</div><div class="bars"><div></div><div style="width:70%"></div></div></div>
+    <div class="row"><div class="n">2</div><div class="bars"><div style="width:85%"></div><div style="width:55%"></div></div></div>
+    <div class="row"><div class="n">3</div><div class="bars"><div></div><div style="width:65%"></div></div></div>
+  </div>
+</body></html>

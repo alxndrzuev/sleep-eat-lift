@@ -16,6 +16,8 @@ const DIST = process.env.HEALTH_DIST_DIR || path.join(HERE, '..', 'dist');
 const VERSION = require('../package.json').version;
 const PLATFORM = process.argv[2];
 const OF = {mac: f => /-mac\.dmg$/.test(f), win: f => /-win-[^.]+\.exe$/.test(f)};
+// подсказка «Если SEL не открывается» для Windows — рядом с exe, отправлять вместе (у Mac она внутри dmg); рисует scripts/dmg_art.js
+const HELP = {win: 'Если SEL не открывается (Windows).png'};
 if (!OF[PLATFORM]) { console.error('Использование: node scripts/collect.js mac|win'); process.exit(1); }
 const t = dist.target(fs.readFileSync(path.join(HERE, 'CHANGELOG.md'), 'utf8'), VERSION);
 const dir = path.join(DIST, t.folder);
@@ -44,12 +46,17 @@ for (const [p, of] of Object.entries(OF)) {
     fs.rmSync(path.join(dir, f));
     console.log(`× dist/${t.folder}/${f} — собрана из прежнего кода; нужна — соберите заново`);
   }
+  if (HELP[p]) fs.rmSync(path.join(dir, HELP[p]), {force: true});
   delete stamp[p];
 }
 fs.writeFileSync(path.join(dir, dist.NOTES), dist.notes(t));
 for (const f of fs.readdirSync(OUT).filter(f => mine(f) && OF[PLATFORM](f))) {
   fs.copyFileSync(path.join(OUT, f), path.join(dir, f));
   console.log(`→ dist/${t.folder}/${f} (${Math.round(fs.statSync(path.join(dir, f)).size / 1048576)} МБ)`);
+}
+if (HELP[PLATFORM]) {
+  fs.copyFileSync(path.join(HERE, 'build', HELP[PLATFORM]), path.join(dir, HELP[PLATFORM]));
+  console.log(`→ dist/${t.folder}/${HELP[PLATFORM]}`);
 }
 stamp[PLATFORM] = now;
 fs.writeFileSync(stampFile, JSON.stringify(stamp, null, 1) + '\n');

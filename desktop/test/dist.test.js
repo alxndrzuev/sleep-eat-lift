@@ -66,10 +66,11 @@ test('collect: builds of this version + notes into dist/<version>/, dev removed,
   assert.ok(fs.existsSync(path.join(out, '0.0.1', 'SEL-0.0.1-mac.dmg')), 'старые версии не трогаем');
   if (t.folder !== 'dev') assert.ok(!fs.existsSync(path.join(out, 'dev')), 'после выпуска dev не нужна');
   r = run('win', 'A');                                          // тот же код — обе сборки рядом
-  assert.deepStrictEqual(ls(), [`SEL-${version}-mac.dmg`, `SEL-${version}-win-x64.exe`, dist.NOTES].sort());
+  assert.deepStrictEqual(ls(), [`SEL-${version}-mac.dmg`, `SEL-${version}-win-x64.exe`, 'Если SEL не открывается (Windows).png',
+    dist.NOTES].sort(), 'у Windows рядом с exe — картинка-подсказка');
   r = run('mac', 'B');                                          // код поменялся, пересобрали только Mac — старой Windows рядом нет
   assert.strictEqual(r.status, 0, r.stderr);
   assert.deepStrictEqual(ls(), [`SEL-${version}-mac.dmg`, dist.NOTES].sort());
-  assert.match(r.stdout, /win-x64\.exe — собрана из прежнего кода/);
+  assert.match(r.stdout, /win-x64\.exe — собрана из прежнего кода/);   // и подсказка Windows ушла вместе с exe
   assert.notStrictEqual(run('', 'B').status, 0, 'без платформы — ошибка');
 });

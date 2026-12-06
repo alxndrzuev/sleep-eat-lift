@@ -26,5 +26,6 @@ if (wk.client_id && wk.client_secret) {
 } else console.log('Ключи: FatSecret (Whoop — не заполнен secrets/whoop_app.json, сборка без Whoop)');
 
 // слушатель весов (только Mac) — в Contents/Resources/selscale (package.json → build.mac.extraResources); в exe его нет
-if (process.argv[2] === 'mac') require('./build_scale').build();
+// и подсказка для окна dmg со своим значком (scripts/help_file.js)
+if (process.argv[2] === 'mac') { require('./build_scale').build(); require('./help_file').make(); }
 else if (process.argv[2] !== 'win') { console.error('Использование: node scripts/prepare.js mac|win'); process.exit(1); }

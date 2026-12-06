@@ -30,3 +30,5 @@
 
 # слушатель весов: собирается из desktop/native/selscale.swift (scripts/build_scale.js)
 /desktop/native/build/
+# подсказка для окна dmg со своим значком: делает desktop/scripts/help_file.js перед сборкой Mac
+/desktop/build/dmg-out/
