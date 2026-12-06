@@ -467,6 +467,19 @@ function useProfile(id) {
   return {id};
 }
 
+/** «Готово» на знакомстве: профиль уже открыт (шаг 2), здесь — только сводка. Не через useProfile: пока идёт вход или
+ *  загрузка за год после подключения, переключать профиль нельзя, а уйти на сводку — можно; сводка перезагрузится сама,
+ *  когда загрузка закончится (updateAll → reloadIfIdle). */
+function welcomeDone() {
+  need();
+  firstOpen(PROFILE);                            // открыт за этот запуск: подключённое уже грузится — повторно при переключении не обновлять
+  if (win.webContents.getURL().includes('/welcome.html')) {
+    win.webContents.once('did-finish-load', () => win.webContents.navigationHistory.clear());   // «Назад» — не на знакомство
+    win.loadURL(START);
+  }
+  return {id: PROFILE};
+}
+
 /** «Создать»: на экране имени — перенос данных 1.x или старых из корня; иначе новый пустой профиль.
  *  Знакомство (opts.stay, новичок): профиль создать и открыть, окно остаётся на знакомстве — сводка и загрузка по «Готово». */
 function createProfile(name, opts = {}) {
@@ -579,20 +592,23 @@ function setupIpc() {
   // знакомство: где лежат данные (папка по умолчанию — по-человечески), уже есть данные SEL (переустановка), «Готово»
   ipc('health:welcomeInfo', () => {
     const def = datadir.defaultDir(process.env.HEALTH_DOCUMENTS || app.getPath('documents'));
-    return {where: ROOT === def ? (MAC ? 'Документы/SEL' : 'Документы\\SEL') : ROOT};
+    return {where: ROOT === def ? (MAC ? 'Документы/SEL на этом Mac' : 'Документы\\SEL на этом компьютере') : ROOT};
   });
   ipc('health:pickFolder', async () => {
+    if (lockReason()) return {ok: false, error: lockReason()};
     const r = await dialog.showOpenDialog(win, {title: 'Данные SEL', buttonLabel: 'Выбрать', properties: ['openDirectory'],
       defaultPath: app.getPath('documents')});
     if (r.canceled || !r.filePaths.length) return {ok: false};
     const p = datadir.fromPicked(r.filePaths[0]);
     if (!p.existing) return {ok: false, error: 'В этой папке нет данных SEL'};
-    if (!TEST) datadir.save(app.getPath('userData'), p.dir);
+    if (lockReason()) return {ok: false, error: lockReason()};   // пока шёл выбор, началось обновление или вход
+    if (TEST) { log.info('знакомство: выбраны прежние данные (проверка — без перезапуска)', {dir: p.dir}); return {ok: true}; }
+    datadir.save(app.getPath('userData'), p.dir);
     log.info('знакомство: выбраны прежние данные — перезапуск', {dir: p.dir});
     relaunch();
     return {ok: true};
   });
-  ipc('health:welcomeDone', () => answer(() => useProfile(PROFILE)));
+  ipc('health:welcomeDone', () => answer(welcomeDone));
   ipc('health:profileRename', (id, name) => answer(() => { profiles.rename(ROOT, String(id), String(name ?? '')); pushStatus(); }));
   ipc('health:profileRemove', id => answer(() => removeProfile(String(id))));
   ipc('health:profileInfo', id => { const d = profiles.dir(ROOT, String(id)), m = profiles.readMeta(ROOT, String(id));
@@ -749,8 +765,8 @@ async function offerMoveToApplications() {
     return r === 1;
   };
   try {
-    app.moveToApplicationsFolder({conflictHandler});
-    log.info('переезд в Программы', {result: 'выполнен или отменён'});
+    const moved = app.moveToApplicationsFolder({conflictHandler});   // true — перемещено, SEL перезапустится оттуда
+    log.info('переезд в Программы', {moved: !!moved});
   } catch (e) {
     log.warn('не перемещено в Программы', e);
     await dialog.showMessageBox({type: 'warning', title: 'SEL', message: 'Не получилось переместить SEL',
@@ -799,9 +815,9 @@ app.whenReady().then(async () => {
   // автозапуск — только с постоянного места: из образа диска или «Загрузок» после перезагрузки он не найдётся
   const stablePlace = placement.stable({platform: process.platform, inApps: MAC && app.isInApplicationsFolder(),
     dontAsk: !!cfg.noMovePrompt, execPath: process.execPath});
-  if (LOGIN_OK && loginCfg === undefined && stablePlace) saveLogin(true);   // первый запуск с треем — включить
-  // Windows: у новой версии другой portable-exe — запись автозапуска переводим на него (выключенный не включаем)
-  else if (LOGIN_OK && loginCfg === true && process.platform === 'win32') saveLogin(true);
+  // первый запуск с треем — включить; включённый — записать заново нынешний путь (Windows: у новой версии другой
+  // portable-exe; Mac: включали, пока SEL жила в «Загрузках», а теперь она в «Программах»); выключенный не включаем
+  if (LOGIN_OK && placement.loginAtStart({on: loginCfg, stable: stablePlace})) saveLogin(true);
   if (process.env.HEALTH_SMOKE) smoke();
   try {
     profiles.resume(ROOT);                                     // перенос, прерванный в прошлый раз, — довести

@@ -22,6 +22,7 @@
 .code{margin:0 0 12px}
 .code label{display:block;color:var(--text-secondary);margin-bottom:6px}
 .later{margin-top:14px!important}
+.loading{color:var(--text-secondary);margin:10px 0 0}
 </style>
 </head>
 <body>
@@ -58,6 +59,7 @@
   </div>
   <p class="later">Можно позже — в „Настройках“</p>
   <button class="btn" id="done">Готово</button>
+  <p class="loading" id="loading" hidden>Загружаю данные… Можно нажать «Готово» — сводка обновится сама.</p>
   <div class="err" id="err3"></div>
 </div>
 </div></div></div>
@@ -94,30 +96,32 @@
     H.status().then(show); H.onStatus(show);
   };
 
-  // шаг 3
+  // шаг 3. Подключение = вход (окно сервиса или код) + загрузка за год. Пока идёт вход, остальное ждёт. Загрузка идёт
+  // в фоне: второй сервис подключать можно (вход в другой сервис приложение пускает, его загрузка дождётся первой),
+  // «Готово» — тоже: сводка перезагрузится сама, когда загрузка закончится
   const busy = {fatsecret: false, whoop: false};
-  let codeBusy = false, last = null;
+  let codeBusy = false, doneBusy = false, last = null;
   function show(s) {
     last = s;
-    const any = busy.fatsecret || busy.whoop || codeBusy || s.updating;
+    const signing = (busy.fatsecret || busy.whoop || codeBusy) && !s.updating;   // вход идёт, загрузки ещё нет
     for (const name of ['fatsecret', 'whoop']) {
       const v = (s.services || {})[name] || {}, box = $('#' + name), btn = box.querySelector('.connect');
       box.hidden = v.hasKey === false || !(name in (s.services || {}));
       box.querySelector('.ok').hidden = !v.connected;
       btn.hidden = !!v.connected;
-      btn.disabled = any;
+      btn.disabled = busy[name] || signing || (name === 'fatsecret' && codeBusy);
       btn.textContent = busy[name] ? 'Подключаю…' : 'Подключить';
     }
     const fsv = (s.services || {}).fatsecret || {};
     $('#fatsecret .code').hidden = !s.oob || !!fsv.connected;            // вход «по коду»: код со страницы FatSecret
-    $('#fscodebtn').disabled = any;
-    $('#done').disabled = any;
-    $('#done').textContent = s.updating ? 'Загружаю данные…' : 'Готово';
+    $('#fscodebtn').disabled = codeBusy || busy.fatsecret;
+    $('#done').disabled = signing || doneBusy;
+    $('#loading').hidden = !s.updating;
   }
   function redraw() { if (last) show(last); H.status().then(show); }
   for (const name of ['fatsecret', 'whoop']) {
     $('#' + name + ' .connect').onclick = async () => {
-      if (busy.fatsecret || busy.whoop) return;
+      if (busy[name]) return;
       busy[name] = true; $('#err3').textContent = ''; redraw();
       try {
         const r = await H.connect(name);
@@ -135,9 +139,9 @@
     } finally { codeBusy = false; redraw(); }
   };
   $('#done').onclick = async () => {
-    $('#done').disabled = true; $('#err3').textContent = '';
+    doneBusy = true; $('#err3').textContent = ''; redraw();
     const r = await H.welcomeDone();                     // при успехе приложение откроет сводку
-    if (!r.ok) { $('#err3').textContent = r.error; $('#done').disabled = false; }
+    if (!r.ok) { $('#err3').textContent = r.error; doneBusy = false; redraw(); }
   };
 })();
 </script>

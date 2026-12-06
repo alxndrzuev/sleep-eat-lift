@@ -15,6 +15,11 @@ const offerMove = ({platform, packaged, inApps, atLogin, check, dontAsk}) =>
 const stable = ({platform, inApps, dontAsk, execPath}) =>
   platform !== 'darwin' || !!inApps || (!!dontAsk && !transient(execPath));
 
+/** При запуске записать автозапуск (saveLogin(true)) — только с устойчивого места: впервые (on не задан) — включить;
+ *  включён (on === true) — записать заново нынешний путь (Windows: у новой версии другой exe; Mac: SEL переехала из
+ *  «Загрузок» в «Программы»). Выключенный пользователем (false) не трогаем. */
+const loginAtStart = ({on, stable: ok}) => !!ok && (on === undefined || on === true);
+
 /** Версия в «Программах» строго новее нашей (нет установленной — нет). */
 const newer = (installed, mine) => !!installed && cmp(installed, mine) > 0;
 
@@ -27,4 +32,4 @@ function bundleVersion(appPath) {
   } catch { return null; }
 }
 
-module.exports = {transient, offerMove, stable, newer, bundleVersion};
+module.exports = {transient, offerMove, stable, loginAtStart, newer, bundleVersion};

@@ -29,6 +29,19 @@ test('stable: автозапуск — только из устойчивого 
   assert.strictEqual(placement.stable({platform: 'darwin', inApps: false, dontAsk: false, execPath: dl}), false);
 });
 
+test('loginAtStart: впервые — включить, включённый — записать заново (Mac после переезда, новый exe Windows); выключенный и временное место — нет', () => {
+  assert.strictEqual(placement.loginAtStart({on: undefined, stable: true}), true);
+  assert.strictEqual(placement.loginAtStart({on: true, stable: true}), true);   // Mac: был в «Загрузках», теперь в «Программах»
+  assert.strictEqual(placement.loginAtStart({on: false, stable: true}), false);
+  assert.strictEqual(placement.loginAtStart({on: true, stable: false}), false);  // Mac: всё ещё из образа диска / «Загрузок»
+  assert.strictEqual(placement.loginAtStart({on: undefined, stable: false}), false);
+  // Windows место всегда устойчиво: включённый переводится на новый exe, как раньше
+  const win = placement.stable({platform: 'win32', inApps: false, dontAsk: false, execPath: 'C:\\Users\\a\\Downloads\\SEL.exe'});
+  assert.strictEqual(placement.loginAtStart({on: true, stable: win}), true);
+  assert.ok(fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8')
+    .includes('if (LOGIN_OK && placement.loginAtStart({on: loginCfg, stable: stablePlace})) saveLogin(true);'));
+});
+
 test('newer: версия в «Программах» строго новее нашей', () => {
   assert.strictEqual(placement.newer('2.6.0', '2.5.0'), true);
   assert.strictEqual(placement.newer('2.5.0', '2.5.0'), false);

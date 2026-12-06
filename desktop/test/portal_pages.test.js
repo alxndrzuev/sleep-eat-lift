@@ -119,6 +119,24 @@ test('welcome.html — three steps, no menu, no technical words', () => {
     assert.ok(main.includes(ch), ch);
 });
 
+test('welcome «Готово»: not via useProfile (locked while a sign-in loads a year) and not blocked by a background load', () => {
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  assert.ok(main.includes("ipc('health:welcomeDone', () => answer(welcomeDone))"));
+  const fn = main.match(/\nfunction welcomeDone\(\) \{[\s\S]*?\n\}\n/);
+  assert.ok(fn, 'function welcomeDone');
+  for (const call of ['useProfile(', 'updateAll(', 'lockReason(']) assert.ok(!fn[0].includes(call), call);
+  assert.ok(fn[0].includes("'/welcome.html'") && fn[0].includes('win.loadURL(START)') && fn[0].includes('navigationHistory.clear()'));
+  // страница: «Готово» ждёт только вход (окно, код), не загрузку; второй сервис — не ждёт загрузку первого
+  const h = source('welcome.html');
+  assert.match(h, /const signing = \(busy\.fatsecret \|\| busy\.whoop \|\| codeBusy\) && !s\.updating;/);
+  assert.match(h, /\$\('#done'\)\.disabled = signing \|\| doneBusy;/);
+  assert.doesNotMatch(h, /\$\('#done'\)\.disabled = [^;\n]*updating/);
+  assert.match(h, /btn\.disabled = busy\[name\] \|\| signing/);
+  assert.ok(h.includes('if (busy[name]) return;'));
+  assert.match(h, /id="loading" hidden>Загружаю данные…/);
+  assert.ok(h.includes("$('#loading').hidden = !s.updating;"));
+});
+
 test('welcome.html — services without an app key are hidden, oob shows the code field', () => {
   const h = source('welcome.html');
   assert.ok(h.includes('hasKey'));
