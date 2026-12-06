@@ -61,6 +61,8 @@ function migrate(oldUserData, userData) {
 }
 
 const defaultDir = documents => path.join(documents, 'SEL', 'data');
+/** Самый первый запуск (настроек нет совсем) — папка по умолчанию без вопроса; пропавшая выбранная — null (спросить). */
+const firstDir = (cur, documents) => (!cur.dir && !cur.missing) ? defaultDir(documents) : null;
 
 /** Папка настроек приложения (как app.getPath('userData')) — для скриптов сборки и разработки вне Electron. */
 /** Настройки приложения SEL, как их кладёт Electron (app.getPath('userData')): Mac — Library/Application Support,
@@ -101,4 +103,4 @@ function writeFormat(root, version) {
   fs.renameSync(f + '.tmp', f);
 }
 
-module.exports = {FORMAT, checkFormat, writeFormat, current, save, saveCfg, readCfg, fromPicked, defaultDir, hasCsv, hasProfiles, hasData, appUserData, configured, migrate, OLD_NAME};
+module.exports = {FORMAT, checkFormat, writeFormat, current, save, saveCfg, readCfg, fromPicked, defaultDir, firstDir, hasCsv, hasProfiles, hasData, appUserData, configured, migrate, OLD_NAME};

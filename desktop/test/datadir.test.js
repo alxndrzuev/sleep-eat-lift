@@ -127,3 +127,9 @@ test('appUserData: where Electron keeps SEL settings on Mac, Windows, Linux', ()
   assert.strictEqual(dd.appUserData('win32', {APPDATA: 'C:\\Users\\a\\AppData\\Roaming'}, '/h'), 'C:\\Users\\a\\AppData\\Roaming\\SEL');
   assert.strictEqual(dd.appUserData('linux', {}, '/home/a'), '/home/a/.config/SEL');
 });
+
+test('firstDir: только самый первый запуск (ничего не сохранено) берёт «Документы/SEL/data»', () => {
+  assert.strictEqual(dd.firstDir({dir: null, missing: null}, '/D'), path.join('/D', 'SEL', 'data'));
+  assert.strictEqual(dd.firstDir({dir: null, missing: '/old'}, '/D'), null);   // выбранная папка пропала — спросить
+  assert.strictEqual(dd.firstDir({dir: '/x', missing: null}, '/D'), null);
+});

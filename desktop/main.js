@@ -315,6 +315,8 @@ async function resolveDataDir() {
   if (ROOT) return ROOT;
   const cur = datadir.current(app.getPath('userData'));
   if (cur.dir) return cur.dir;
+  const first = datadir.firstDir(cur, app.getPath('documents'));   // самый первый запуск — без вопроса
+  if (first) { datadir.save(app.getPath('userData'), first); log.info('папка данных по умолчанию', {dir: first}); return first; }
   showWin();                                   // запущены при входе в систему — без окна вопрос не увидеть
   const d = await askDataDir({missing: cur.missing});
   if (d) datadir.save(app.getPath('userData'), d);
