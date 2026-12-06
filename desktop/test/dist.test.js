@@ -50,24 +50,26 @@ test('collect: builds of this version + notes into dist/<version>/, dev removed,
   const version = require('../package.json').version;
   const t = dist.target(fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8'), version);
   fs.mkdirSync(build); fs.mkdirSync(path.join(out, 'dev'), {recursive: true}); fs.mkdirSync(path.join(out, '0.0.1'));
-  for (const f of [`SEL-${version}-mac-arm64.zip`, `SEL-${version}-win-x64.exe`, `SEL-${version}-mac-arm64.zip.blockmap`, 'SEL-0.0.1-mac-x64.zip'])
+  for (const f of [`SEL-${version}-mac.dmg`, `SEL-${version}-win-x64.exe`, `SEL-${version}-mac.dmg.blockmap`, 'SEL-0.0.1-mac.dmg'])
     fs.writeFileSync(path.join(build, f), f);
-  fs.writeFileSync(path.join(out, 'dev', 'SEL-0.0.1-mac-x64.zip'), 'old dev');
-  fs.writeFileSync(path.join(out, '0.0.1', 'SEL-0.0.1-mac-x64.zip'), 'old');
+  fs.writeFileSync(path.join(out, 'dev', 'SEL-0.0.1-mac.dmg'), 'old dev');
+  fs.writeFileSync(path.join(out, '0.0.1', 'SEL-0.0.1-mac.dmg'), 'old');
+  fs.mkdirSync(path.join(out, t.folder), {recursive: true});            // zip этой же версии — прежний формат Mac, до dmg
+  fs.writeFileSync(path.join(out, t.folder, `SEL-${version}-mac-arm64.zip`), 'old format');
   const run = (platform, code) => spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'collect.js'), platform], {encoding: 'utf8',
     env: Object.assign({}, process.env, {HEALTH_BUILD_DIR: build, HEALTH_DIST_DIR: out, HEALTH_BUILD_CODE: code})});
   const ls = () => fs.readdirSync(path.join(out, t.folder)).filter(f => f !== 'build.json').sort();
   let r = run('mac', 'A');
   assert.strictEqual(r.status, 0, r.stderr);
-  assert.deepStrictEqual(ls(), [`SEL-${version}-mac-arm64.zip`, dist.NOTES].sort(), 'только своя платформа: exe в кэше — от прежней сборки');
+  assert.deepStrictEqual(ls(), [`SEL-${version}-mac.dmg`, dist.NOTES].sort(), 'только своя платформа: exe в кэше — от прежней сборки');
   assert.strictEqual(fs.readFileSync(path.join(out, t.folder, dist.NOTES), 'utf8'), dist.notes(t));
-  assert.ok(fs.existsSync(path.join(out, '0.0.1', 'SEL-0.0.1-mac-x64.zip')), 'старые версии не трогаем');
+  assert.ok(fs.existsSync(path.join(out, '0.0.1', 'SEL-0.0.1-mac.dmg')), 'старые версии не трогаем');
   if (t.folder !== 'dev') assert.ok(!fs.existsSync(path.join(out, 'dev')), 'после выпуска dev не нужна');
   r = run('win', 'A');                                          // тот же код — обе сборки рядом
-  assert.deepStrictEqual(ls(), [`SEL-${version}-mac-arm64.zip`, `SEL-${version}-win-x64.exe`, dist.NOTES].sort());
+  assert.deepStrictEqual(ls(), [`SEL-${version}-mac.dmg`, `SEL-${version}-win-x64.exe`, dist.NOTES].sort());
   r = run('mac', 'B');                                          // код поменялся, пересобрали только Mac — старой Windows рядом нет
   assert.strictEqual(r.status, 0, r.stderr);
-  assert.deepStrictEqual(ls(), [`SEL-${version}-mac-arm64.zip`, dist.NOTES].sort());
+  assert.deepStrictEqual(ls(), [`SEL-${version}-mac.dmg`, dist.NOTES].sort());
   assert.match(r.stdout, /win-x64\.exe — собрана из прежнего кода/);
   assert.notStrictEqual(run('', 'B').status, 0, 'без платформы — ошибка');
 });

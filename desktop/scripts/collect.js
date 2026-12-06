@@ -1,4 +1,4 @@
-// После сборки: zip (Mac) и portable .exe (Windows) из папки сборки (вне «Документов» — там macOS вешает на файлы атрибуты,
+// После сборки: универсальный dmg (Mac) и portable .exe (Windows) из папки сборки (вне «Документов» — там macOS вешает на файлы атрибуты,
 // и codesign падает) → dist/<версия>/ вместе с release-notes.md; проверочная сборка (есть «Не выпущено») → dist/dev/ (scripts/dist.js).
 // Платформа — аргумент (mac | win): берутся только её файлы. Чтобы рядом с новыми заметками не осталась сборка другой
 // платформы от прежнего кода, в папке — build.json {платформа: код, из которого собрана} (коммит; с незакоммиченными
@@ -15,7 +15,7 @@ const OUT = process.env.HEALTH_BUILD_DIR || path.join(os.homedir(), 'Library', '
 const DIST = process.env.HEALTH_DIST_DIR || path.join(HERE, '..', 'dist');
 const VERSION = require('../package.json').version;
 const PLATFORM = process.argv[2];
-const OF = {mac: f => /-mac-[^.]+\.zip$/.test(f), win: f => /-win-[^.]+\.exe$/.test(f)};
+const OF = {mac: f => /-mac\.dmg$/.test(f), win: f => /-win-[^.]+\.exe$/.test(f)};
 if (!OF[PLATFORM]) { console.error('Использование: node scripts/collect.js mac|win'); process.exit(1); }
 const t = dist.target(fs.readFileSync(path.join(HERE, 'CHANGELOG.md'), 'utf8'), VERSION);
 const dir = path.join(DIST, t.folder);
@@ -29,10 +29,12 @@ function code() {
 }
 
 fs.mkdirSync(dir, {recursive: true});
-const mine = f => /\.(zip|exe)$/.test(f) && f.includes(`-${VERSION}-`);
+const mine = f => /\.(dmg|exe)$/.test(f) && f.includes(`-${VERSION}-`);
 if (t.folder === 'dev') {                                    // в dev — только сборки текущей версии
-  for (const f of fs.readdirSync(dir)) if (/\.(zip|exe)$/.test(f) && !mine(f)) fs.rmSync(path.join(dir, f));
+  for (const f of fs.readdirSync(dir)) if (/\.(dmg|exe)$/.test(f) && !mine(f)) fs.rmSync(path.join(dir, f));
 } else fs.rmSync(path.join(DIST, 'dev'), {recursive: true, force: true});   // выпустили — проверочная сборка больше не нужна
+if (PLATFORM === 'mac')                                      // zip под каждый Mac — прежний формат (до dmg), рядом с dmg не нужен
+  for (const f of fs.readdirSync(dir)) if (/-mac-[^.]+\.zip$/.test(f) && f.includes(`-${VERSION}-`)) fs.rmSync(path.join(dir, f));
 const stampFile = path.join(dir, 'build.json'), now = code();
 let stamp = {};
 try { stamp = JSON.parse(fs.readFileSync(stampFile, 'utf8')); } catch (e) { /* первая сборка */ }

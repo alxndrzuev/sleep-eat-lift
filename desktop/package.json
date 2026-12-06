@@ -77,16 +77,16 @@
     "mac": {
       "target": [
         {
-          "target": "zip",
+          "target": "dmg",
           "arch": [
-            "arm64",
-            "x64"
+            "universal"
           ]
         }
       ],
       "identity": "-",
       "category": "public.app-category.healthcare-fitness",
-      "artifactName": "SEL-${version}-mac-${arch}.${ext}",
+      "artifactName": "SEL-${version}-mac.${ext}",
+      "x64ArchFiles": "Contents/Resources/selscale",
       "hardenedRuntime": false,
       "extraResources": [
         {
@@ -97,6 +97,35 @@
       "extendInfo": {
         "NSBluetoothAlwaysUsageDescription": "SEL слушает ваши весы, чтобы записывать вес и процент жира."
       }
+    },
+    "dmg": {
+      "title": "SEL ${version}",
+      "background": "build/background.png",
+      "window": {
+        "width": 660,
+        "height": 420
+      },
+      "iconSize": 96,
+      "contents": [
+        {
+          "x": 170,
+          "y": 180,
+          "type": "file"
+        },
+        {
+          "x": 490,
+          "y": 180,
+          "type": "link",
+          "path": "/Applications"
+        },
+        {
+          "x": 330,
+          "y": 340,
+          "type": "file",
+          "path": "build/Если SEL не открывается.png"
+        }
+      ],
+      "writeUpdateInfo": false
     },
     "win": {
       "target": [

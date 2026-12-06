@@ -1,0 +1,97 @@
+<!doctype html>
+<!-- Картинка «Если SEL не открывается» в окне установки (dmg) — исходник build/Если SEL не открывается.png (1200×900):
+     node scripts/dmg_art.js. Шаги — схемы, не снимки экрана: окна macOS меняются от версии к версии. -->
+<html lang="ru"><head><meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 1200px; height: 900px; overflow: hidden; }
+  body { background: #f4f3f0; font-family: -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; color: #0b0b0b; }
+  header { padding: 52px 60px 0; }
+  .tiles { display: flex; gap: 8px; margin-bottom: 18px; }
+  .tiles i { width: 18px; height: 18px; border-radius: 5px; display: block; }
+  h1 { margin: 0; font-size: 40px; font-weight: 700; letter-spacing: -0.5px; }
+  .lead { margin: 14px 0 0; font-size: 21px; line-height: 1.4; color: #52514e; max-width: 1040px; }
+  .steps { display: flex; gap: 30px; padding: 40px 60px 0; }
+  .step { flex: 1; background: #fcfcfb; border: 1px solid #e4e2dc; border-radius: 22px; padding: 26px 26px 30px;
+    height: 560px; box-sizing: border-box; display: flex; flex-direction: column; }
+  .n { width: 44px; height: 44px; border-radius: 50%; background: #7F77DD; color: #fff; font-size: 24px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; }
+  .pic { height: 250px; margin: 20px 0 22px; background: #eeede9; border-radius: 14px; position: relative; overflow: hidden; }
+  .txt { font-size: 21px; line-height: 1.42; }
+  .txt b { font-weight: 600; }
+  /* детали схем */
+  .win { position: absolute; background: #fff; border-radius: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.12); }
+  .line { height: 9px; border-radius: 5px; background: #dcdad3; margin: 0 auto 9px; }
+  .btn { border-radius: 8px; font-size: 15px; font-weight: 500; text-align: center; padding: 8px 0; }
+  .btn.main { background: #2a78d6; color: #fff; box-shadow: 0 0 0 4px rgba(127,119,221,.45); }
+  .btn.dim { background: #e9e8e4; color: transparent; }
+  .bar { position: absolute; left: 0; right: 0; top: 0; height: 34px; background: #fff; border-bottom: 1px solid #e4e2dc;
+    display: flex; align-items: center; padding-left: 14px; font-size: 16px; gap: 14px; }
+  .apple { font-size: 19px; }
+  .menu { position: absolute; left: 6px; top: 34px; width: 214px; background: #fff; border-radius: 0 0 10px 10px;
+    box-shadow: 0 6px 18px rgba(0,0,0,.12); padding: 6px 0; font-size: 15px; }
+  .menu div { padding: 6px 14px; white-space: nowrap; }
+  .menu .on { background: #2a78d6; color: #fff; border-radius: 6px; margin: 0 6px; padding: 6px 8px; }
+  .side { position: absolute; left: 0; top: 0; bottom: 0; width: 152px; background: #f4f3f0; padding: 14px 10px; box-sizing: border-box; }
+  .side div { height: 9px; border-radius: 5px; background: #dcdad3; margin: 0 0 14px; }
+  .side .on { height: auto; background: #2a78d6; color: #fff; font-size: 12px; line-height: 1.25; padding: 6px 8px;
+    border-radius: 6px; box-shadow: 0 0 0 3px rgba(127,119,221,.45); }
+</style></head>
+<body>
+  <header>
+    <div class="tiles"><i style="background:#7F77DD"></i><i style="background:#1D9E75"></i><i style="background:#D85A30"></i></div>
+    <h1>Если SEL не открывается</h1>
+    <p class="lead">У SEL нет платной подписи Apple, поэтому при первом запуске Mac её останавливает.
+      Разрешить SEL нужно один раз — дальше она открывается как обычно.</p>
+  </header>
+  <div class="steps">
+    <div class="step">
+      <div class="n">1</div>
+      <div class="pic">
+        <!-- окно-предупреждение: текст не воспроизводим (меняется от версии macOS), только кнопка «Готово» -->
+        <div class="win" style="left:50%; top:18px; width:210px; margin-left:-105px; padding:16px 20px 16px; box-sizing:border-box">
+          <svg width="44" height="44" viewBox="0 0 44 44" style="display:block;margin:0 auto 10px">
+            <path d="M22 4 L41 38 H3 Z" fill="#fab219" stroke="#fab219" stroke-width="4" stroke-linejoin="round"/>
+            <rect x="20" y="15" width="4" height="13" rx="2" fill="#fff"/><circle cx="22" cy="32.5" r="2.4" fill="#fff"/>
+          </svg>
+          <div class="line" style="width:80%"></div><div class="line" style="width:92%"></div><div class="line" style="width:60%;margin-bottom:12px"></div>
+          <div class="btn dim" style="margin-bottom:8px">.</div>
+          <div class="btn main">Готово</div>
+        </div>
+      </div>
+      <div class="txt">Дважды щёлкните SEL в „Программах“ — Mac скажет, что не может проверить приложение. Нажмите <b>„Готово“</b>.</div>
+    </div>
+    <div class="step">
+      <div class="n">2</div>
+      <div class="pic">
+        <div class="bar"><span class="apple">&#xF8FF;</span><span style="color:#7c7b76">Finder</span></div>
+        <div class="menu">
+          <div style="color:#7c7b76">Об этом Mac</div>
+          <div class="on">Системные настройки…</div>
+        </div>
+        <div class="win" style="left:56px; top:112px; width:222px; height:126px; overflow:hidden">
+          <div class="side"><div style="width:70%"></div><div style="width:85%"></div><div class="on">Конфиденциальность и безопасность</div><div style="width:60%"></div></div>
+          <!-- «прокрутите вниз» -->
+          <svg width="40" height="60" viewBox="0 0 40 60" style="position:absolute;left:168px;top:28px">
+            <path d="M20 4 V46 M8 34 L20 47 L32 34" fill="none" stroke="#7F77DD" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+      </div>
+      <div class="txt">Откройте <span class="apple">&#xF8FF;</span> › <b>Системные настройки</b> › <b>Конфиденциальность и безопасность</b>, прокрутите вниз.</div>
+    </div>
+    <div class="step">
+      <div class="n">3</div>
+      <div class="pic">
+        <div class="win" style="left:18px; right:18px; top:28px; padding:18px 18px; box-sizing:border-box">
+          <div style="font-size:15px; margin-bottom:12px">SEL заблокировано…</div>
+          <div class="btn main" style="width:170px; margin-left:auto">Всё равно открыть</div>
+        </div>
+        <div class="win" style="left:50%; width:200px; margin-left:-100px; top:150px; padding:14px 16px; box-sizing:border-box; display:flex; align-items:center; gap:12px">
+          <svg width="26" height="32" viewBox="0 0 26 32"><path d="M6 14 V9 a7 7 0 0 1 14 0 V14" fill="none" stroke="#52514e" stroke-width="3"/>
+            <rect x="2" y="14" width="22" height="16" rx="4" fill="#52514e"/></svg>
+          <div style="flex:1; background:#f4f3f0; border-radius:7px; padding:6px 10px; font-size:18px; letter-spacing:3px; color:#52514e">••••••</div>
+        </div>
+      </div>
+      <div class="txt">Напротив „SEL заблокировано“ нажмите <b>„Всё равно открыть“</b> и подтвердите паролем Mac. Это нужно один раз.</div>
+    </div>
+  </div>
+</body></html>
