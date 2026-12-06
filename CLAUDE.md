@@ -60,7 +60,7 @@ photo-bench-own/         ← всё из своих снимков для photos
 secrets/                 ← ключи приложений FatSecret, Whoop (*_app.json) для разработки и сборки (desktop/keys.js) — не в git
                            (.gitignore, public_check), не показывать в чате; токенов людей здесь нет — они в профилях.
                            В git worktree этих папок нет — собирать из основной папки проекта
-dist/                    ← собранные приложения (не в git): dist/<версия>/ — release-notes.md + zip Mac + exe Windows;
+dist/                    ← собранные приложения (не в git): dist/<версия>/ — release-notes.md + dmg Mac + exe Windows;
                            dist/dev/ — проверочная сборка, пока есть «Не выпущено» (scripts/dist.js, тест)
 ```
 
@@ -80,7 +80,8 @@ dist/                    ← собранные приложения (не в gi
 - Тренировки у всех: силовые (силовые виды Whoop) и кардио (всё остальное от 20 минут); прогулки и кардио короче 20 минут — не тренировки
 - Профили (`profiles.js`): в `main.js` ROOT — корень, DATA — папка текущего профиля (весь прежний код работает с ней);
   переключение = новый DATA + свой updater + перезагрузка окна; нельзя во время обновления, входа в сервис, записи фото.
-  Первый запуск и обновление с 1.x — экран имени `portal/profile.html` (данные 1.x из корня переносятся в профиль).
+  Новичок (профилей нет) — `portal/welcome.html`: знакомство → имя → подключение FatSecret/Whoop; папка данных — «Документы/SEL» без вопроса (datadir.firstDir).
+  `portal/profile.html` — перенос данных 1.x (`first=migrate`) и старых данных вне профилей (`first=adopt`).
   Меню профилей — nav.js (справа в шапке), управление — окно «Профили…» из того же меню (nav.js, на любой странице); «Настройки» — только про открытый профиль; удаление — в Корзину.
   Окно входа FatSecret/Whoop перед каждым входом очищается (иначе второй войдёт под первым)
 - Код: `main.js` (окно, протокол app://h/, IPC), `profiles.js` (профили, перенос 1.x), `root_readme.md` (README корня), `protocol.js` (что отдаёт app://h/ + CSP: страницы ничего не грузят и не шлют наружу), `store.js` (чтение и запись CSV), `fatsecret.js`, `whoop.js`, `alcohol.js`, `updater.js`,
@@ -90,13 +91,15 @@ dist/                    ← собранные приложения (не в gi
   только Mac; собирает `scripts/build_scale.js` — из prepare.js при сборке Mac и перед `npm start`; настройки весов — config.json → scale; дизайн — specs/2026-12-05-scale-design.md),
   `tray.js` (меню трея, автозапуск при входе; значки — `desktop/tray/`, исходник — `docs/logo/sel-tray.svg`, отрисовка —
   `scripts/tray_icon.js`; дизайн — specs/2026-12-05-tray-design.md),
+  `placement.js` (где живёт SEL: предложить переезд в «Программы», достаточно ли постоянен путь для автозапуска, сравнение версий;
+  config.json → noMovePrompt = «больше не спрашивать»),
   `data_readme.md` (README папки данных — описание файлов для LLM; меняется схема — правим и его)
 - Node.js для сборки и тестов — 26+ (`engines` в package.json; проверено на 26.13)
 - Тесты: `cd desktop && npm test` — приложение, страницы portal/ (их скрипты выполняются в Node: test/_portal.js),
   настоящая папка данных (формат, если есть), scripts/; `RENDER=1 npm test` — ещё и отрисовка страниц в Chrome.
   Эталоны прежних Python-скриптов — `desktop/test/fixtures`; окно без клика —
   `HEALTH_DOCUMENTS=<папка> HEALTH_SMOKE=1 [HEALTH_PAGE=… HEALTH_SMOKE_JS=… HEALTH_SMOKE_SHOT=…] npx electron .`
-- Сборка: `cd desktop && npm run dist:mac` → `dist/<версия>/SEL-<версия>-mac-arm64.zip` и `…-x64.zip` + `release-notes.md` (ad-hoc подпись; собирается в
+- Сборка: `cd desktop && npm run dist:mac` → `dist/<версия>/SEL-<версия>-mac.dmg` (универсальный arm64+x64, один файл) + `release-notes.md`; картинки окна dmg и подсказка «Если SEL не открывается.png» — `desktop/build/`, рисует `desktop/scripts/dmg_art.js` из `build/dmg/*.html`; `scripts/install.js` (`npm run app:mac`) ставит из dmg (hdiutil attach → копия → detach) (ad-hoc подпись; собирается в
   ~/Library/Caches/sleep-eat-lift-build — в «Документах» codesign падает). Ключи приложений берёт из `secrets/` проекта
   (не в git): FatSecret — `fatsecret_app.json` (обязателен), Whoop — `whoop_app.json`.
   Windows — `npm run dist:win` (с этого Mac, без Wine) → `dist/<версия>/SEL-<версия>-win-x64.exe` (portable, без подписи — SmartScreen
