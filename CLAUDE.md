@@ -99,8 +99,8 @@ dist/                    ← собранные приложения (не в gi
   настоящая папка данных (формат, если есть), scripts/; `RENDER=1 npm test` — ещё и отрисовка страниц в Chrome.
   Эталоны прежних Python-скриптов — `desktop/test/fixtures`; окно без клика —
   `HEALTH_DOCUMENTS=<папка> HEALTH_SMOKE=1 [HEALTH_PAGE=… HEALTH_SMOKE_JS=… HEALTH_SMOKE_SHOT=…] npx electron .`
-- Сборка: `cd desktop && npm run dist:mac` → `dist/<версия>/SEL-<версия>-mac.dmg` (универсальный arm64+x64, один файл) + `release-notes.md`; картинки окна dmg и подсказка «Если SEL не открывается.png» — `desktop/build/`, рисует `desktop/scripts/dmg_art.js` из `build/dmg/*.html`; `scripts/install.js` (`npm run app:mac`) ставит из dmg (hdiutil attach → копия → detach) (ad-hoc подпись; собирается в
-  ~/Library/Caches/sleep-eat-lift-build — в «Документах» codesign падает). Ключи приложений берёт из `secrets/` проекта
+- Сборка: `cd desktop && npm run dist:mac` → `dist/<версия>/SEL-<версия>-mac.dmg` (универсальный arm64+x64, один файл) + `release-notes.md`; картинки окна dmg и подсказка «Если SEL не открывается.png» — `desktop/build/`, рисует `desktop/scripts/dmg_art.js` из `build/dmg/*.html` (ad-hoc подпись; собирается в
+  ~/Library/Caches/sleep-eat-lift-build — в «Документах» codesign падает). `desktop/scripts/install.js` (`npm run app:mac`) ставит из dmg (hdiutil attach → копия → detach). Ключи приложений берёт из `secrets/` проекта
   (не в git): FatSecret — `fatsecret_app.json` (обязателен), Whoop — `whoop_app.json`.
   Windows — `npm run dist:win` (с этого Mac, без Wine) → `dist/<версия>/SEL-<версия>-win-x64.exe` (portable, без подписи — SmartScreen
   предупредит; запуск exe здесь не проверить — нужна Windows). Меню обеих систем — `menu.js` (тест).
