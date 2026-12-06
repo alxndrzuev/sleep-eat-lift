@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
+const {pathToFileURL} = require('node:url');
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const SRC = path.join(__dirname, '..', 'build', 'dmg');
@@ -21,7 +22,7 @@ function render(html, width, height, scale, file, transparent) {
     const png = path.join(tmp, 'i.png');
     const r = spawnSync(CHROME, ['--headless', '--disable-gpu', '--hide-scrollbars', `--force-device-scale-factor=${scale}`,
       `--window-size=${width},${height}`, ...(transparent ? ['--default-background-color=00000000'] : []),
-      `--screenshot=${png}`, 'file://' + html], {encoding: 'utf8'});
+      `--screenshot=${png}`, pathToFileURL(html).href], {encoding: 'utf8'});
     if (r.error || r.status !== 0 || !fs.existsSync(png))
       throw new Error('Chrome не нарисовал ' + path.basename(file) + '\n' + (r.error ? r.error.message : r.stderr));
     const b = fs.readFileSync(png), w = width * scale, h = height * scale;

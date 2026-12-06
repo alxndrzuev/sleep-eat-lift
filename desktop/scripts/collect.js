@@ -35,8 +35,8 @@ const mine = f => /\.(dmg|exe)$/.test(f) && f.includes(`-${VERSION}-`);
 if (t.folder === 'dev') {                                    // в dev — только сборки текущей версии
   for (const f of fs.readdirSync(dir)) if (/\.(dmg|exe)$/.test(f) && !mine(f)) fs.rmSync(path.join(dir, f));
 } else fs.rmSync(path.join(DIST, 'dev'), {recursive: true, force: true});   // выпустили — проверочная сборка больше не нужна
-if (PLATFORM === 'mac')                                      // zip под каждый Mac — прежний формат (до dmg), рядом с dmg не нужен
-  for (const f of fs.readdirSync(dir)) if (/-mac-[^.]+\.zip$/.test(f) && f.includes(`-${VERSION}-`)) fs.rmSync(path.join(dir, f));
+// zip под каждый Mac — прежний формат (до dmg): в этой папке не нужен, какую бы платформу ни собирали (прошлые выпуски не трогаем)
+for (const f of fs.readdirSync(dir)) if (/-mac-[^.]+\.zip$/.test(f)) fs.rmSync(path.join(dir, f));
 const stampFile = path.join(dir, 'build.json'), now = code();
 let stamp = {};
 try { stamp = JSON.parse(fs.readFileSync(stampFile, 'utf8')); } catch (e) { /* первая сборка */ }

@@ -128,7 +128,19 @@ test('welcome «Готово»: not via useProfile (locked while a sign-in loads
   assert.ok(fn[0].includes("'/welcome.html'") && fn[0].includes('win.loadURL(START)') && fn[0].includes('navigationHistory.clear()'));
   // страница: «Готово» ждёт только вход (окно, код), не загрузку; второй сервис — не ждёт загрузку первого
   const h = source('welcome.html');
-  assert.match(h, /const signing = \(busy\.fatsecret \|\| busy\.whoop \|\| codeBusy\) && !s\.updating;/);
+  assert.match(h, /const signing = signingIn\(busy, codeBusy, s\.services \|\| \{\}\);/);
+  // вход — пока у сервиса, который подключают, нет доступа; подключён и грузит год — уже не вход
+  const signingIn = new Function('return ' + h.match(/const signingIn = (\([^\n]*);/)[1])();
+  const idle = {fatsecret: false, whoop: false};
+  assert.strictEqual(signingIn(idle, false, {}), false);
+  assert.strictEqual(signingIn({fatsecret: true, whoop: false}, false, {fatsecret: {connected: false}}), true, 'окно входа открыто');
+  assert.strictEqual(signingIn({fatsecret: true, whoop: false}, false, {fatsecret: {connected: true}}), false, 'вошли, грузим год');
+  assert.strictEqual(signingIn({fatsecret: true, whoop: true}, false, {fatsecret: {connected: true}, whoop: {connected: false}}), true,
+    'FatSecret грузит год, а в Whoop ещё входят — «Готово» ждёт вход (его ошибку надо показать здесь)');
+  assert.strictEqual(signingIn(idle, true, {}), true, 'код FatSecret меняют на доступ');
+  // ошибка первой загрузки после входа видна; код FatSecret отправляется, не закрывая окно входа (как в «Настройках»)
+  assert.ok(h.includes("v.connected && v.lastError"));
+  assert.ok(h.includes("$('#fscodebtn').disabled = codeBusy || s.updating;"));
   assert.match(h, /\$\('#done'\)\.disabled = signing \|\| doneBusy;/);
   assert.doesNotMatch(h, /\$\('#done'\)\.disabled = [^;\n]*updating/);
   assert.match(h, /btn\.disabled = busy\[name\] \|\| signing/);

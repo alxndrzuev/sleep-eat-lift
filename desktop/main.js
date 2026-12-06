@@ -318,8 +318,10 @@ async function resolveDataDir() {
   if (cur.dir) return cur.dir;
   const first = datadir.firstDir(cur, app.getPath('documents'));   // самый первый запуск — без вопроса
   if (first) {                                 // создать сразу: ушёл со знакомства — в следующий раз не «папка не найдена»
-    try { fs.mkdirSync(first, {recursive: true}); } catch (e) { log.warn('папка данных не создана', e); }   // причину покажет открытие данных
-    datadir.save(app.getPath('userData'), first); log.info('папка данных по умолчанию', {dir: first}); return first;
+    let ok = false;
+    try { fs.mkdirSync(first, {recursive: true}); ok = fs.statSync(first).isDirectory(); }
+    catch (e) { log.warn('папка данных по умолчанию не создана — спросим', e); }   // нет доступа к «Документам», там файл
+    if (ok) { datadir.save(app.getPath('userData'), first); log.info('папка данных по умолчанию', {dir: first}); return first; }
   }
   showWin();                                   // запущены при входе в систему — без окна вопрос не увидеть
   const d = await askDataDir({missing: cur.missing});
@@ -592,7 +594,8 @@ function setupIpc() {
   // знакомство: где лежат данные (папка по умолчанию — по-человечески), уже есть данные SEL (переустановка), «Готово»
   ipc('health:welcomeInfo', () => {
     const def = datadir.defaultDir(process.env.HEALTH_DOCUMENTS || app.getPath('documents'));
-    return {where: ROOT === def ? (MAC ? 'Документы/SEL на этом Mac' : 'Документы\\SEL на этом компьютере') : ROOT};
+    // без «на этом Mac»: «Документы» бывают в iCloud или OneDrive — папка всё равно ваша, но не обязательно только здесь
+    return {where: ROOT === def ? (MAC ? 'в папке Документы/SEL' : 'в папке Документы\\SEL') : ROOT};
   });
   ipc('health:pickFolder', async () => {
     if (lockReason()) return {ok: false, error: lockReason()};
@@ -603,7 +606,8 @@ function setupIpc() {
     if (!p.existing) return {ok: false, error: 'В этой папке нет данных SEL'};
     if (lockReason()) return {ok: false, error: lockReason()};   // пока шёл выбор, началось обновление или вход
     if (TEST) { log.info('знакомство: выбраны прежние данные (проверка — без перезапуска)', {dir: p.dir}); return {ok: true}; }
-    datadir.save(app.getPath('userData'), p.dir);
+    try { datadir.save(app.getPath('userData'), p.dir); }      // не записалось (диск полон) — сказать, не перезапускать
+    catch (e) { log.warn('знакомство: папка не сохранена', e); return {ok: false, error: 'Не получилось запомнить папку: ' + e.message}; }
     log.info('знакомство: выбраны прежние данные — перезапуск', {dir: p.dir});
     relaunch();
     return {ok: true};
@@ -757,10 +761,11 @@ async function offerMoveToApplications() {
   if (response !== 0) { log.info('переезд в Программы', {result: 'отказ'}); return; }
   const conflictHandler = type => {
     if (type === 'existsAndRunning') return true;
-    const v = placement.bundleVersion('/Applications/SEL.app');
-    if (!placement.newer(v, app.getVersion())) return true;
-    const r = dialog.showMessageBoxSync({type: 'question', title: 'SEL',
-      message: `В „Программах“ SEL новее (${v}). Заменить её этой (${app.getVersion()})?`,
+    // заменяем молча только свою же SEL той же или старшей версии; чужая, новее или непонятная — спросить
+    const mine = placement.bundleInfo(path.resolve(process.execPath, '..', '..', '..'));
+    const message = placement.conflictText(placement.bundleInfo('/Applications/SEL.app'), {id: mine.id, version: app.getVersion()});
+    if (!message) return true;
+    const r = dialog.showMessageBoxSync({type: 'question', title: 'SEL', message,
       buttons: ['Не заменять', 'Заменить'], defaultId: 0, cancelId: 0});
     return r === 1;
   };

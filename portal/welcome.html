@@ -16,6 +16,7 @@
 .btn:disabled{opacity:.5;cursor:default}
 .link{display:block;background:none;border:0;padding:0;margin-top:12px;font:inherit;color:var(--text-secondary);text-decoration:underline;cursor:pointer}
 .err{color:var(--critical);margin-top:10px;min-height:1.2em}
+.svcerr{min-height:0;margin-top:4px;font-size:13px}
 .svc{display:flex;align-items:center;gap:10px;margin:12px 0}
 .svc .what{flex:1}
 .svc .ok{color:var(--good);font-weight:600}
@@ -50,12 +51,14 @@
   <div id="fatsecret" hidden>
     <div class="svc"><span class="what">FatSecret — питание и вес</span><span class="ok" hidden>✓</span>
       <button class="btn connect">Подключить</button></div>
+    <div class="err svcerr"></div>
     <div class="code" hidden><label for="fscode">Код со страницы FatSecret:</label>
       <div class="row"><input id="fscode" autocomplete="off"><button class="btn" id="fscodebtn">Готово</button></div></div>
   </div>
   <div id="whoop" hidden>
     <div class="svc"><span class="what">Whoop — сон и тренировки</span><span class="ok" hidden>✓</span>
       <button class="btn connect">Подключить</button></div>
+    <div class="err svcerr"></div>
   </div>
   <p class="later">Можно позже — в „Настройках“</p>
   <button class="btn" id="done">Готово</button>
@@ -80,7 +83,9 @@
   $('#start').onclick = () => { step(2); $('#name').focus(); };
   $('#have').onclick = async () => {
     $('#err1').textContent = '';
-    const r = await H.pickFolder();                      // данные есть — SEL перезапустится с ними
+    let r;
+    try { r = await H.pickFolder(); }                    // данные есть — SEL перезапустится с ними
+    catch (e) { r = {ok: false, error: e.message}; }
     if (r && !r.ok && r.error) $('#err1').textContent = r.error;
   };
 
@@ -101,20 +106,26 @@
   // «Готово» — тоже: сводка перезагрузится сама, когда загрузка закончится
   const busy = {fatsecret: false, whoop: false};
   let codeBusy = false, doneBusy = false, last = null;
+  /** Идёт вход: код меняют на доступ или сервис подключают, а доступа (connected) у него ещё нет. Подключён и грузит
+   *  год — уже не вход: «Готово» можно, а вход во второй сервис, пока первый грузит, — вход (ошибку надо показать здесь). */
+  const signingIn = (busy, codeBusy, svc) => codeBusy || ['fatsecret', 'whoop'].some(n => busy[n] && !(svc[n] || {}).connected);
   function show(s) {
     last = s;
-    const signing = (busy.fatsecret || busy.whoop || codeBusy) && !s.updating;   // вход идёт, загрузки ещё нет
+    const signing = signingIn(busy, codeBusy, s.services || {});
     for (const name of ['fatsecret', 'whoop']) {
       const v = (s.services || {})[name] || {}, box = $('#' + name), btn = box.querySelector('.connect');
       box.hidden = v.hasKey === false || !(name in (s.services || {}));
       box.querySelector('.ok').hidden = !v.connected;
+      // вход удался, а первая загрузка — нет (сеть, сервис): сказать, повторить — «Обновить» на сводке, без нового входа
+      box.querySelector('.svcerr').textContent = v.connected && v.lastError
+        ? 'Данные не загрузились: ' + v.lastError + '. Повторить — кнопка «Обновить» на сводке.' : '';
       btn.hidden = !!v.connected;
       btn.disabled = busy[name] || signing || (name === 'fatsecret' && codeBusy);
       btn.textContent = busy[name] ? 'Подключаю…' : 'Подключить';
     }
     const fsv = (s.services || {}).fatsecret || {};
     $('#fatsecret .code').hidden = !s.oob || !!fsv.connected;            // вход «по коду»: код со страницы FatSecret
-    $('#fscodebtn').disabled = codeBusy || busy.fatsecret;
+    $('#fscodebtn').disabled = codeBusy || s.updating;   // как в «Настройках»: окно FatSecret с кодом закрывать не нужно
     $('#done').disabled = signing || doneBusy;
     $('#loading').hidden = !s.updating;
   }

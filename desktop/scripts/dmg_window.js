@@ -26,20 +26,26 @@ function hdiutil(...args) { return execFileSync('hdiutil', args, {encoding: 'utf
 /** Поставить окно dmg (путь file) размером win {width, height}. */
 function fix(file, win) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sel-dmgwin-'));
+  let mounted = false;
   try {
     const rw = path.join(tmp, 'rw.dmg'), mnt = path.join(tmp, 'm'), out = path.join(tmp, 'out.dmg');
     hdiutil('convert', file, '-quiet', '-format', 'UDRW', '-o', rw);
     fs.mkdirSync(mnt);
     hdiutil('attach', rw, '-quiet', '-nobrowse', '-noautoopen', '-noverify', '-mountpoint', mnt);
+    mounted = true;
     try {
       const ds = path.join(mnt, '.DS_Store');
       fs.writeFileSync(ds, patchBounds(fs.readFileSync(ds), win));
     } finally {
       try { hdiutil('detach', mnt, '-quiet'); } catch (e) { hdiutil('detach', mnt, '-quiet', '-force'); }
+      mounted = false;
     }
     hdiutil('convert', rw, '-quiet', '-format', 'UDZO', '-imagekey', 'zlib-level=9', '-o', out);
     fs.copyFileSync(out, file);
-  } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
+  } finally {                                  // образ не отключился — папку не удаляем (внутри подключённый том)
+    if (mounted) console.error(`образ остался подключён: ${path.join(tmp, 'm')} — отключите и удалите ${tmp} вручную`);
+    else fs.rmSync(tmp, {recursive: true, force: true});
+  }
 }
 
 module.exports = {patchBounds, fix};

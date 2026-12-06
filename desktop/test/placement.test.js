@@ -49,15 +49,26 @@ test('newer: версия в «Программах» строго новее н
   assert.strictEqual(placement.newer(null, '2.5.0'), false);
 });
 
-test('bundleVersion: версия из Info.plist, нет файла — null', {skip: process.platform !== 'darwin'}, () => {
+test('bundleInfo: id и версия из Info.plist, нет файла — null', {skip: process.platform !== 'darwin'}, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sel-placement-'));
   try {
     const app = path.join(dir, 'X.app');
     fs.mkdirSync(path.join(app, 'Contents'), {recursive: true});
     fs.writeFileSync(path.join(app, 'Contents', 'Info.plist'),
       '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n' +
-      '<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>2.6.0</string></dict></plist>\n');
-    assert.strictEqual(placement.bundleVersion(app), '2.6.0');
-    assert.strictEqual(placement.bundleVersion(path.join(dir, 'Нет.app')), null);
+      '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>local.health.app</string>' +
+      '<key>CFBundleShortVersionString</key><string>2.6.0</string></dict></plist>\n');
+    assert.deepStrictEqual(placement.bundleInfo(app), {id: 'local.health.app', version: '2.6.0'});
+    assert.deepStrictEqual(placement.bundleInfo(path.join(dir, 'Нет.app')), {id: null, version: null});
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('conflictText: молча заменяем только свою SEL той же или старшей версии', () => {
+  const mine = {id: 'local.health.app', version: '2.5.0'};
+  assert.strictEqual(placement.conflictText({id: 'local.health.app', version: '2.5.0'}, mine), null);
+  assert.strictEqual(placement.conflictText({id: 'local.health.app', version: '2.4.1'}, mine), null);
+  assert.match(placement.conflictText({id: 'local.health.app', version: '2.6.0'}, mine), /новее \(2\.6\.0\)/);
+  assert.match(placement.conflictText({id: 'com.other.sel', version: '1.0.0'}, mine), /другая программа/);
+  assert.match(placement.conflictText({id: null, version: null}, mine), /другая программа/, 'Info.plist не читается — не наша наверняка');
+  assert.match(placement.conflictText({id: 'local.health.app', version: null}, mine), /версию не прочитать/);
 });

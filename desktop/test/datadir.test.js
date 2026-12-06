@@ -18,6 +18,13 @@ test('config: nothing saved → null; saved and folder exists → path; folder g
   assert.deepStrictEqual(dd.current(ud), {dir: null, missing: data});
 });
 
+test('config: unreadable config.json is not a first run (broken → ask, do not guess the default folder)', () => {
+  const ud = tmp();
+  fs.writeFileSync(path.join(ud, 'config.json'), '{"dataDir": "/d"');
+  assert.deepStrictEqual(dd.current(ud), {dir: null, missing: null, broken: true});
+  assert.strictEqual(dd.firstDir(dd.current(ud), '/D'), null);
+});
+
 test('picked folder with data/ inside (project or previous app folder) → its data/', () => {
   const p = tmp();
   fs.mkdirSync(path.join(p, 'data'));
@@ -132,4 +139,5 @@ test('firstDir: только самый первый запуск (ничего 
   assert.strictEqual(dd.firstDir({dir: null, missing: null}, '/D'), path.join('/D', 'SEL', 'data'));
   assert.strictEqual(dd.firstDir({dir: null, missing: '/old'}, '/D'), null);   // выбранная папка пропала — спросить
   assert.strictEqual(dd.firstDir({dir: '/x', missing: null}, '/D'), null);
+  assert.strictEqual(dd.firstDir({dir: null, missing: null, broken: true}, '/D'), null);   // настройки испорчены — спросить
 });

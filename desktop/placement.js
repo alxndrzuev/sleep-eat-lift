@@ -23,13 +23,25 @@ const loginAtStart = ({on, stable: ok}) => !!ok && (on === undefined || on === t
 /** Версия в «Программах» строго новее нашей (нет установленной — нет). */
 const newer = (installed, mine) => !!installed && cmp(installed, mine) > 0;
 
-/** CFBundleShortVersionString из Contents/Info.plist приложения; нет файла или не читается — null. */
-function bundleVersion(appPath) {
-  try {
-    const v = execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-',
-      path.join(appPath, 'Contents', 'Info.plist')], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim();
-    return v || null;
-  } catch { return null; }
+/** Из Contents/Info.plist приложения: {id: CFBundleIdentifier, version: CFBundleShortVersionString}; что не читается — null. */
+function bundleInfo(appPath) {
+  const get = key => {
+    try {
+      return execFileSync('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', path.join(appPath, 'Contents', 'Info.plist')],
+        {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim() || null;
+    } catch { return null; }
+  };
+  return {id: get('CFBundleIdentifier'), version: get('CFBundleShortVersionString')};
 }
 
-module.exports = {transient, offerMove, stable, loginAtStart, newer, bundleVersion};
+/** Переезд в «Программы», а там уже есть SEL.app (installed — bundleInfo): null — заменить молча (наша же, той же
+ *  или старшей версии), иначе вопрос «заменить?» — чужая программа с тем же именем, версия не читается, там новее. */
+function conflictText(installed, mine) {
+  if (!installed.id || installed.id !== mine.id) return 'В „Программах“ уже есть другая программа с именем SEL. Заменить её?';
+  if (!installed.version) return 'В „Программах“ уже есть SEL, но её версию не прочитать. Заменить её этой (' + mine.version + ')?';
+  if (newer(installed.version, mine.version))
+    return `В „Программах“ SEL новее (${installed.version}). Заменить её этой (${mine.version})?`;
+  return null;
+}
+
+module.exports = {transient, offerMove, stable, loginAtStart, newer, bundleInfo, conflictText};

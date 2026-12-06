@@ -65,6 +65,7 @@ test('collect: builds of this version + notes into dist/<version>/, dev removed,
   assert.strictEqual(fs.readFileSync(path.join(out, t.folder, dist.NOTES), 'utf8'), dist.notes(t));
   assert.ok(fs.existsSync(path.join(out, '0.0.1', 'SEL-0.0.1-mac.dmg')), 'старые версии не трогаем');
   if (t.folder !== 'dev') assert.ok(!fs.existsSync(path.join(out, 'dev')), 'после выпуска dev не нужна');
+  fs.writeFileSync(path.join(out, t.folder, `SEL-0.0.9-mac-x64.zip`), 'old format');   // zip Mac убирает и сборка Windows
   r = run('win', 'A');                                          // тот же код — обе сборки рядом
   assert.deepStrictEqual(ls(), [`SEL-${version}-mac.dmg`, `SEL-${version}-win-x64.exe`, 'Если SEL не открывается (Windows).png',
     dist.NOTES].sort(), 'у Windows рядом с exe — картинка-подсказка');

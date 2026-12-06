@@ -19,9 +19,13 @@ function readCfg(userData) {
   try { return JSON.parse(fs.readFileSync(cfgFile(userData), 'utf8')); } catch (e) { return {}; }
 }
 
-/** {dir: путь, если сохранён и существует; missing: сохранённый, но пропавший путь}. */
+/** {dir: путь, если сохранён и существует; missing: сохранённый, но пропавший путь}; настройки есть, но не читаются —
+ *  ещё broken: true (это не первый запуск — папку не угадываем, а спрашиваем). */
 function current(userData) {
-  const d = readCfg(userData).dataDir;
+  let cfg;
+  try { cfg = JSON.parse(fs.readFileSync(cfgFile(userData), 'utf8')); }
+  catch (e) { return e.code === 'ENOENT' ? {dir: null, missing: null} : {dir: null, missing: null, broken: true}; }
+  const d = (cfg || {}).dataDir;
   if (!d) return {dir: null, missing: null};
   return fs.existsSync(d) ? {dir: d, missing: null} : {dir: null, missing: d};
 }
@@ -61,8 +65,9 @@ function migrate(oldUserData, userData) {
 }
 
 const defaultDir = documents => path.join(documents, 'SEL', 'data');
-/** Самый первый запуск (настроек нет совсем) — папка по умолчанию без вопроса; пропавшая выбранная — null (спросить). */
-const firstDir = (cur, documents) => (!cur.dir && !cur.missing) ? defaultDir(documents) : null;
+/** Самый первый запуск (папка не выбиралась) — папка по умолчанию без вопроса; пропавшая выбранная или настройки
+ *  не читаются — null (спросить). */
+const firstDir = (cur, documents) => (!cur.dir && !cur.missing && !cur.broken) ? defaultDir(documents) : null;
 
 /** Папка настроек приложения (как app.getPath('userData')) — для скриптов сборки и разработки вне Electron. */
 /** Настройки приложения SEL, как их кладёт Electron (app.getPath('userData')): Mac — Library/Application Support,
