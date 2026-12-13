@@ -144,7 +144,8 @@ function load(dir, name) {
   return read(dir, name).map((row, i) => {
     const r = {};
     for (const [c, v0] of Object.entries(row)) {
-      const v = (v0 || '').trim();
+      // Сверяем с исходным описанием при правке вечера, в том числе с пробелами по краям.
+      const v = name === 'events.csv' && c === 'description' ? v0 : (v0 || '').trim();
       if (TEXT.has(c)) { r[c] = v || null; continue; }
       if (!v) { r[c] = null; continue; }
       const x = Number(v.replace(',', '.'));

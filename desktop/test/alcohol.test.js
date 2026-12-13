@@ -39,6 +39,38 @@ test('unknown morning or bad date rejected', () => {
   assert.deepStrictEqual(alcohol.answer(dir, '../x', true), {ok: false, error: 'Нет такой ночи в разметке'});
 });
 
+test('если таблицу утр не удалось заменить, ответ, добавление и удаление возвращают прежние события', t => {
+  const dir = tmp(), day = '2026-11-15', morning = '2026-11-16';
+  const old = [{start: day, end: day, type: 'алкоголь', description: 'Ужин', level: 'мало'}];
+  store.write(dir, 'events.csv', old);
+  const write = store.write;
+  t.mock.method(store, 'write', (d, name, rows) => {
+    if (name === 'alcohol_check.csv') throw Error('занято');
+    write(d, name, rows);
+  });
+  for (const run of [() => alcohol.answer(dir, morning, 'много'), () => alcohol.add(dir, day, 'много', 'Тест', morning),
+                     () => alcohol.removeEvening(dir, day)]) {
+    assert.throws(run, /занято/);
+    assert.deepStrictEqual(store.read(dir, 'events.csv'), old);
+    assert.strictEqual(store.read(dir, 'alcohol_check.csv')[0].status, '?');
+  }
+});
+
+test('сохранение проверяет показанные записи вечера, включая правки после первого сохранения и дубли', () => {
+  const dir = tmp(), day = '2026-11-15';
+  alcohol.add(dir, day, 'мало', 'А', day);
+  const first = alcohol.editEvening(dir, day, {note: 'Б', expected: [['А', 'мало', day]]});
+  assert.deepStrictEqual(first, {ok: true, expected: [['Б', 'мало', day]]});
+  const second = alcohol.editEvening(dir, day, {level: 'много', expected: first.expected});
+  assert.ok(second.ok);
+  const ev = store.read(dir, 'events.csv');
+  assert.strictEqual(alcohol.editEvening(dir, day, {note: 'В', expected: first.expected}).ok, false);
+  const after = ev.concat([{...ev[0], description: 'Г'}]);
+  store.write(dir, 'events.csv', after);
+  assert.strictEqual(alcohol.editEvening(dir, day, {note: 'Д', expected: second.expected}).ok, false);
+  assert.deepStrictEqual(store.read(dir, 'events.csv'), after);
+});
+
 test('повторное «Не было» не стирает комментарий и не меняет утро на «нет»', () => {
   for (const note of ['Встреча', 'подтверждено в приложении', 'добавлено вручную']) {
     const dir = tmp();

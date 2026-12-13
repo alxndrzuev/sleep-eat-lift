@@ -342,25 +342,36 @@ test('«Восстановление»: комментарий без оценк
   const alcohol = require('../alcohol');
   alcohol.editEvening(dir, '2026-11-07', {note: 'подтверждено в приложении'});
   alcohol.add(dir, '2026-11-06', 'мало', 'добавлено вручную', '2026-11-21');
+  alcohol.editEvening(dir, '2026-11-04', {note: '\\добавлено вручную'});
   store.write(dir, 'alcohol_check.csv', [{date: '2026-11-10', status: 'да'}]);
   const base = site(dir);
   try {
     fs.appendFileSync(path.join(base, 'data', 'data.js'), ERRS + `
       window.health = {status: async () => ({}), onStatus() {}, editAlcohol: async (day, changes) => {
-        if (day === '2026-11-08' && changes.level === 'много' && !('note' in changes)) return {ok: true};
+        if (day === '2026-11-08') {
+          if (changes.expected[0][0] !== 'Первая\\nВторая') throw Error('снимок');
+          if (!$('.rrow .del').disabled) throw Error('удаление во время сохранения');
+          if (changes.level === 'много' && !('note' in changes)) return {ok:true, expected:[['Первая\\nВторая','много',day]]};
+          if (changes.note === 'Первая\\nНовая' && changes.expected[0][1] === 'много') return {ok:true, expected:[[changes.note,'много',day]]};
+          throw Error('перенос строки');
+        }
         if (day !== '2026-11-09' || changes.note !== 'Ужин' || 'level' in changes) throw Error('неверная запись');
         return {ok: true};
       }};
       window.alert = text => {throw Error(text)};
       window.addEventListener('load', async () => {
-        const notes = [...document.querySelectorAll('.rrow input')].map(input => input.value);
-        if (notes[2] !== 'подтверждено в приложении' || notes[3] !== 'добавлено вручную' || notes[4] !== '')
+        const notes = [...document.querySelectorAll('.rrow textarea')].map(input => input.value);
+        if (notes[2] !== 'подтверждено в приложении' || notes[3] !== 'добавлено вручную' || notes[4] !== '' || notes[5] !== '\\\\добавлено вручную')
           throw Error('служебная пометка и комментарий');
         const second = document.querySelectorAll('.rrow')[1], select = second.querySelector('select');
         select.value = 'много'; select.dispatchEvent(new Event('change'));
         await second.querySelector('.save').onclick();
         if (select.dataset.was !== 'много') throw Error('оценка многострочной записи');
-        const draft = $('.recent details input'), input = $('.rrow input'), save = $('.rrow .save');
+        const multi = second.querySelector('textarea');
+        multi.value = multi.value.replace('Вторая','Новая'); multi.dispatchEvent(new Event('input'));
+        await second.querySelector('.save').onclick();
+        if (!second.querySelector('.save').hidden) throw Error('многострочная правка');
+        const draft = $('.recent details textarea'), input = $('.rrow textarea'), save = $('.rrow .save');
         if (!save.hidden || input.value || draft.value !== ${JSON.stringify('Тест ">' + TAG)}) throw Error('исходное состояние');
         draft.value = 'Черновик'; draft.dispatchEvent(new Event('input'));
         input.value = ' Ужин '; input.dispatchEvent(new Event('input'));
@@ -391,7 +402,7 @@ test('«Восстановление»: смена дня, отмена дейс
     fs.appendFileSync(path.join(base, 'data', 'data.js'), ERRS + `
       window.health = {status: async () => ({}), onStatus() {}, editAlcohol: async () => ({ok:true})};
       window.addEventListener('load', async () => {
-        const date = $('#aldate'), note = $('.rrow input');
+        const date = $('#aldate'), note = $('.rrow textarea');
         if (!sessionStorage.getItem('saved')) {
           note.value = 'Ужин'; note.dispatchEvent(new Event('input'));
           window.selReloadPending = true;
@@ -400,9 +411,12 @@ test('«Восстановление»: смена дня, отмена дейс
           return;
         }
         date.max = '2020-01-02'; date.defaultValue = date.value = '2020-01-01';
-        $('#range button').click();
+        $('#alnote').dispatchEvent(new Event('beforeinput'));
         if (date.value !== iso(addD(new Date(), -1)) || date.max !== iso(new Date())) throw Error('вчера');
-        date.max = '2020-01-02'; date.value = '2020-01-01';
+        $('.addrow .lv').click(); $('.addrow .lv').click();
+        if (window.selEditing || !$('#aladd').disabled) throw Error('отмена оценки');
+        date.max = '2020-01-02'; date.value = '2020-01-01'; date.dispatchEvent(new Event('input'));
+        date.defaultValue = date.value; // новая дата «вчера» совпала с явно выбранной
         window.dispatchEvent(new Event('focus'));
         if (date.value !== '2020-01-01' || date.max !== iso(new Date())) throw Error('выбор даты');
         note.value = 'Черновик'; note.dispatchEvent(new Event('input'));

@@ -71,15 +71,15 @@
 #alask .add #alnote{flex:1;min-width:160px}
 #alask .seg3{display:flex;gap:6px}
 #alask .rrow{display:flex;align-items:center;gap:12px;padding:3px 0;font-size:13px}
-#alask .rrow input{flex:1;min-width:0;font:inherit;color:var(--text-secondary);background:transparent;
-  border:1px solid transparent;border-radius:6px;padding:3px 7px;margin-left:-8px;text-overflow:ellipsis}
-#alask .rrow input::placeholder{color:var(--text-muted)}
-#alask .rrow input:hover,#alask .rrow input:focus{border-color:var(--border);color:var(--text-primary)}
+#alask .rrow textarea{flex:1;min-width:0;font:inherit;color:var(--text-secondary);background:transparent;
+  border:1px solid transparent;border-radius:6px;padding:3px 7px;margin-left:-8px;resize:none;field-sizing:content;max-height:9em}
+#alask .rrow textarea::placeholder{color:var(--text-muted)}
+#alask .rrow textarea:hover,#alask .rrow textarea:focus{border-color:var(--border);color:var(--text-primary)}
 #alask .recent summary{cursor:pointer;width:fit-content;font-size:13px;color:var(--text-secondary);margin:6px 0}
 @media(max-width:640px){
   #alask .rrow{flex-wrap:wrap;gap:4px 10px;padding:6px 0}
   #alask .rrow .when{min-width:0;flex:1}
-  #alask .rrow input{order:1;flex-basis:100%}
+  #alask .rrow textarea{order:1;flex-basis:100%}
 }
 #alask .lvtag{color:#fff;border-radius:6px;padding:1px 8px;font-size:12px;min-width:64px;text-align:center;font-weight:600}
 #alask .lvtag.none{border:1px solid var(--critical);color:var(--text-secondary);font-weight:400}
@@ -318,18 +318,19 @@ function charts(){
 // градация: мало / умеренно / много (events.csv → level); у старых отметок сигнала «средний/сильный» — как «умеренно/много»
 const LV = {'мало':.45, 'умеренно':.75, 'много':1}, LVOLD = {'средний':'умеренно', 'сильный':'много'};
 const lvOf = x => LVOLD[x] || x || '';
-const ALC=(()=>{ const yes={}, q={}, lvl={};
+const ALC=(()=>{ const yes={}, q={}, lvl={}, snapshots={};
   (DATA.events||[]).filter(e=>(e.type||'').trim()==='алкоголь'&&e.start).forEach(e=>{
     const d=e.start.slice(0,10);
     // Пустая служебная пометка или такая же фраза, введённая человеком (alcohol.userNote).
     const note=e.description||'';
-    yes[d]=/^\\*(подтверждено в приложении|добавлено вручную)$/.test(note)?(note.startsWith('\\')?note.slice(1):''):note;
+    yes[d]=['подтверждено в приложении','добавлено вручную'].includes(note)?'':note.trim();
+    (snapshots[d] ||= []).push([note,e.level||'',e.end||'']);
     if(e.level) lvl[d]=e.level;
   });
   (DATA.alcohol_check||[]).forEach(a=>{ const ev=iso(addD(P(a.date),-1));
     if(a.status==='да'){ if(!(ev in yes)) yes[ev]=''; } else if(a.status==='?') q[ev]=a; });
   Object.keys(yes).forEach(ev=>delete q[ev]);
-  return {yes,q,lvl}; })();
+  return {yes,q,lvl,snapshots}; })();
 const ALV = n => n>=3 ? {c:'var(--critical)', t:'проблема'} : n===2 ? {c:'var(--warning)', t:'уже такое себе'} : n===1 ? {c:'var(--good)', t:'норм'} : {c:'var(--good)', t:'отлично'};
 
 function alcohol(){
@@ -373,7 +374,7 @@ function alcohol(){
 function refreshAlcoholDate(){
   const date=$('#aldate'), now=new Date();
   if(date.max===iso(now)) return;
-  const previous=date.value, started=previous!==date.defaultValue || $('#alnote').value || $('#alask .lv.on');
+  const previous=date.value, started=date.dataset.chosen || previous!==date.defaultValue || $('#alnote').value || $('#alask .lv.on');
   date.max=iso(now);
   date.defaultValue=iso(addD(now,-1));
   date.value=started?previous:date.defaultValue;
@@ -397,7 +398,7 @@ function alask(Q,q){
   const eveningRow=d=>{
     const date=P(d), label=fmtW(date)+', '+(d.slice(0,4)===today.slice(0,4)?fmtD(date):fmtDY(date));
     return `<div class="rrow" data-e="${esc(d)}"><span class="when">${label}</span>${lvPick(d)}
-      <input aria-label="Комментарий за ${label}" placeholder="Добавить комментарий" maxlength="80" value="${esc(ALC.yes[d])}">
+      <textarea rows="1" aria-label="Комментарий за ${label}" placeholder="Добавить комментарий" maxlength="80" title="Enter — сохранить, Shift+Enter — новая строка"></textarea>
       <button class="save" hidden>сохранить</button><button class="del" data-e="${esc(d)}">удалить</button></div>`;
   };
   box.innerHTML = ask + `<div class="addrow"><h3>Добавить вечер с алкоголем</h3>
@@ -408,9 +409,10 @@ function alask(Q,q){
     `<div class="done">Мало — 1–2 порции (бокал вина, кружка пива), умеренно — 3–4, много — 5 и больше. Оценка «по сигналу» — по тому, как отреагировал организм (HRV и пульс утром), а не по выпитому.</div>`;
   window.addEventListener('focus',refreshAlcoholDate);
   box.querySelector('.addrow').addEventListener('pointerdown',refreshAlcoholDate);
+  $('#alnote').addEventListener('beforeinput',refreshAlcoholDate);
   setInterval(refreshAlcoholDate,60000);
   let pick='';
-  const adding=()=>!!(pick || $('#alnote').value || $('#aldate').value!==$('#aldate').defaultValue);
+  const adding=()=>!!(pick || $('#alnote').value || $('#aldate').dataset.chosen || $('#aldate').value!==$('#aldate').defaultValue);
   const editing=()=>!!box.querySelector('.save:not([hidden])');
   const drafts=()=>{
     window.selEditing=editing() || adding();
@@ -418,7 +420,7 @@ function alask(Q,q){
   };
   // Эти действия перечитывают все данные. Не теряем правки других строк при перезагрузке.
   const submit=async(run,add=false)=>{
-    if(box.inert || box.querySelector('.save:disabled')) return;
+    if(box.inert) return;
     if((editing() || (!add && adding())) && !confirm('Есть несохранённые изменения. Продолжить без сохранения?')) return;
     box.inert=true;
     const res=await run().catch(()=>null);
@@ -430,16 +432,22 @@ function alask(Q,q){
   box.querySelectorAll('.row').forEach(r=>r.querySelectorAll('button').forEach(b=>{
     b.onclick=()=>submit(()=>window.health.answerAlcohol(r.dataset.m,b.dataset.v));
   }));
-  $('#alnote').oninput=$('#aldate').oninput=drafts;
+  $('#alnote').oninput=drafts;
+  $('#aldate').oninput=e=>{
+    const date=e.target;
+    if(date.value===date.defaultValue) delete date.dataset.chosen; else date.dataset.chosen='1';
+    drafts();
+  };
   box.querySelectorAll('.addrow .lv').forEach(b=>b.onclick=()=>{
     refreshAlcoholDate();
-    pick=b.dataset.v; box.querySelectorAll('.addrow .lv').forEach(x=>x.classList.toggle('on',x===b));
-    $('#aladd').disabled=false; drafts();
+    pick=pick===b.dataset.v?'':b.dataset.v;
+    box.querySelectorAll('.addrow .lv').forEach(x=>x.classList.toggle('on',x.dataset.v===pick));
+    $('#aladd').disabled=!pick; drafts();
   });
   $('#aladd').onclick=()=>submit(()=>window.health.addAlcohol($('#aldate').value,pick,$('#alnote').value),true);
   box.querySelectorAll('.rrow').forEach(r=>{
-    const d=r.dataset.e, sel=r.querySelector('select'), tag=sel.parentNode, note=r.querySelector('input'), sv=r.querySelector('.save');
-    // Однострочное поле убирает переносы из value. При смене одной оценки исходный текст в CSV не трогаем.
+    const d=r.dataset.e, sel=r.querySelector('select'), tag=sel.parentNode, note=r.querySelector('textarea'), sv=r.querySelector('.save');
+    note.value=ALC.yes[d];
     let saved=note.value;
     const changes=()=>{
       const fields={};
@@ -455,15 +463,19 @@ function alask(Q,q){
     note.oninput=changed;
     note.onkeydown=e=>{
       if(e.isComposing) return;
-      if(e.key==='Enter' && !sv.hidden) sv.click();
+      if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); if(!sv.hidden) sv.click(); }
       if(e.key==='Escape'){ note.value=saved; changed(); }
     };
     sv.onclick=async()=>{
-      const fields=changes();
-      r.inert=sv.disabled=true;
+      const fields={...changes(),expected:ALC.snapshots[d]||[]};
+      const buttons=box.querySelectorAll('button:enabled');
+      box.inert=true;
+      buttons.forEach(b=>b.disabled=true);
       const res=await window.health.editAlcohol(d,fields).catch(()=>null);
-      r.inert=sv.disabled=false;
+      buttons.forEach(b=>b.disabled=false);
+      box.inert=false;
       if(!res || !res.ok) return alert(res?.error || 'Не получилось сохранить');
+      ALC.snapshots[d]=res.expected;
       // Обновляем только этот вечер и календарь, сохраняя черновики в соседних строках.
       if(fields.note!==undefined) ALC.yes[d]=saved=note.value=fields.note;
       if(fields.level){
