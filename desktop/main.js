@@ -50,6 +50,7 @@ if (!process.env.HEALTH_DOCUMENTS) datadir.migrate(path.join(app.getPath('appDat
 const TEST = !!process.env.HEALTH_DOCUMENTS;                    // проверочный запуск — настройки приложения не трогаем
 let ROOT = TEST ? store.dataDir(process.env.HEALTH_DOCUMENTS) : null;
 let DATA = null, PROFILE = null;
+let profileEpoch = 0;    // меняется и при возврате к прежнему профилю
 let firstRun = null;                             // экран имени профиля: 'migrate' (данные 1.x), 'new', 'adopt' (старое в корне)
 let signingIn = 0;                               // идёт вход в FatSecret или Whoop (окно и обмен кодом) — профиль не переключаем
 let removing = false;                            // профиль уезжает в Корзину — не обновлять и не переключать
@@ -446,7 +447,7 @@ function openProfile(id) {
   profiles.writeRootReadme(ROOT);
   datadir.writeFormat(ROOT, app.getVersion());     // какой формат у папки и какая версия открывала её последней
   if (!TEST) datadir.saveCfg(app.getPath('userData'), {profile: id});
-  DATA = dir; PROFILE = id;
+  DATA = dir; PROFILE = id; profileEpoch++;
   updater = updaterLib.create(services, undefined, log);
   delete pending.fatsecret;
   log.info('профиль открыт', {profile: id});
@@ -567,10 +568,18 @@ function setupIpc() {
   ipc('health:supplementAdd', v => settings.addSupplement(need(), v || {}, today()));
   ipc('health:supplementStop', v => settings.stopSupplement(need(), v || {}, today()));
   ipc('health:supplementRemove', v => settings.removeSupplement(need(), v || {}));
-  ipc('health:alcohol', (morning, value) => alcohol.answer(need(), String(morning), typeof value === 'boolean' ? value : String(value)));
-  ipc('health:alcoholAdd', (evening, lvl, note) => alcohol.add(need(), String(evening), String(lvl), String(note || '').slice(0, 80), today()));
-  ipc('health:alcoholEdit', (evening, changes) => answer(() => alcohol.editEvening(need(), String(evening), changes || {})));
-  ipc('health:alcoholRemove', evening => alcohol.removeEvening(need(), String(evening)));
+  // При переключении профиля прежняя страница может ещё отправить запрос до перезагрузки.
+  const forEvening = (page, write) => answer(() => {
+    if (page?.profileEpoch !== profileEpoch || !Array.isArray(page.expected))
+      return {ok: false, error: 'Профиль изменился. Откройте нужный профиль и повторите попытку.'};
+    return write(need(), page.expected);
+  });
+  ipc('health:alcohol', (morning, value, page) => forEvening(page, (dir, expected) =>
+    alcohol.answer(dir, String(morning), typeof value === 'boolean' ? value : String(value), expected)));
+  ipc('health:alcoholAdd', (evening, lvl, note, page) => forEvening(page, (dir, expected) =>
+    alcohol.add(dir, String(evening), String(lvl), String(note || '').slice(0, 80), today(), expected)));
+  ipc('health:alcoholEdit', (evening, changes) => forEvening(changes, dir => alcohol.editEvening(dir, String(evening), changes)));
+  ipc('health:alcoholRemove', (evening, page) => forEvening(page, (dir, expected) => alcohol.removeEvening(dir, String(evening), expected)));
   ipc('health:folder', () => shell.openPath(need()));
   ipc('health:changeFolder', async () => {
     if (lockReason()) return {ok: false, error: lockReason()};
@@ -637,7 +646,7 @@ function setupIpc() {
 function serve(req) {
   if (isDataJs(req.url)) {                             // данные страниц — из CSV прямо сейчас (store.dataJs)
     let js;
-    try { js = DATA ? store.dataJs(DATA, today()) : 'const RAW = null;\n'; }
+    try { js = DATA ? store.dataJs(DATA, today(), undefined, profileEpoch) : 'const RAW = null;\n'; }
     catch (e) { log.error('данные для страницы не читаются', e, {profile: PROFILE});
                 return new Response('Данные не читаются: ' + e.message, {status: 500, headers: {'Content-Type': 'text/plain; charset=utf-8'}}); }
     return new Response(js, {headers: {'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store',

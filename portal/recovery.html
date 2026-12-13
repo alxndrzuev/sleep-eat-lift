@@ -415,9 +415,12 @@ function alask(Q,q){
   const adding=()=>!!(pick || $('#alnote').value || $('#aldate').dataset.chosen || $('#aldate').value!==$('#aldate').defaultValue);
   const editing=()=>!!box.querySelector('.save:not([hidden])');
   const drafts=()=>{
+    const date=$('#aldate');
+    if(!pick && !$('#alnote').value && !date.dataset.chosen) date.value=date.defaultValue;
     window.selEditing=editing() || adding();
     if(!window.selEditing && window.selReloadPending) location.reload();
   };
+  const snapshot=d=>({profileEpoch:RAW.profileEpoch,expected:ALC.snapshots[d]||[]});
   // Эти действия перечитывают все данные. Не теряем правки других строк при перезагрузке.
   const submit=async(run,add=false)=>{
     if(box.inert) return;
@@ -430,7 +433,7 @@ function alask(Q,q){
     if(add) $('#alerr').textContent=error; else alert(error);
   };
   box.querySelectorAll('.row').forEach(r=>r.querySelectorAll('button').forEach(b=>{
-    b.onclick=()=>submit(()=>window.health.answerAlcohol(r.dataset.m,b.dataset.v));
+    b.onclick=()=>submit(()=>window.health.answerAlcohol(r.dataset.m,b.dataset.v,snapshot(iso(addD(P(r.dataset.m),-1)))));
   }));
   $('#alnote').oninput=drafts;
   $('#aldate').oninput=e=>{
@@ -444,7 +447,10 @@ function alask(Q,q){
     box.querySelectorAll('.addrow .lv').forEach(x=>x.classList.toggle('on',x.dataset.v===pick));
     $('#aladd').disabled=!pick; drafts();
   });
-  $('#aladd').onclick=()=>submit(()=>window.health.addAlcohol($('#aldate').value,pick,$('#alnote').value),true);
+  $('#aladd').onclick=()=>submit(()=>{
+    const day=$('#aldate').value;
+    return window.health.addAlcohol(day,pick,$('#alnote').value,snapshot(day));
+  },true);
   box.querySelectorAll('.rrow').forEach(r=>{
     const d=r.dataset.e, sel=r.querySelector('select'), tag=sel.parentNode, note=r.querySelector('textarea'), sv=r.querySelector('.save');
     note.value=ALC.yes[d];
@@ -467,7 +473,7 @@ function alask(Q,q){
       if(e.key==='Escape'){ note.value=saved; changed(); }
     };
     sv.onclick=async()=>{
-      const fields={...changes(),expected:ALC.snapshots[d]||[]};
+      const fields={...changes(),...snapshot(d)};
       const buttons=box.querySelectorAll('button:enabled');
       box.inert=true;
       buttons.forEach(b=>b.disabled=true);
@@ -487,7 +493,7 @@ function alask(Q,q){
     };
   });
   box.querySelectorAll('.del').forEach(b=>b.onclick=()=>{
-    if(confirm(`Убрать алкоголь вечером ${fmtDY(P(b.dataset.e))}?`)) return submit(()=>window.health.removeAlcohol(b.dataset.e));
+    if(confirm(`Убрать алкоголь вечером ${fmtDY(P(b.dataset.e))}?`)) return submit(()=>window.health.removeAlcohol(b.dataset.e,snapshot(b.dataset.e)));
   });
 }
 

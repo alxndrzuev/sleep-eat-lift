@@ -413,8 +413,12 @@ test('«Восстановление»: смена дня, отмена дейс
         date.max = '2020-01-02'; date.defaultValue = date.value = '2020-01-01';
         $('#alnote').dispatchEvent(new Event('beforeinput'));
         if (date.value !== iso(addD(new Date(), -1)) || date.max !== iso(new Date())) throw Error('вчера');
-        $('.addrow .lv').click(); $('.addrow .lv').click();
-        if (window.selEditing || !$('#aladd').disabled) throw Error('отмена оценки');
+        $('.addrow .lv').click();
+        date.value = date.defaultValue = '2020-01-01'; date.max = '2020-01-02';
+        window.dispatchEvent(new Event('focus'));
+        if (date.value !== '2020-01-01') throw Error('дата в начатой записи');
+        $('.addrow .lv').click();
+        if (window.selEditing || !$('#aladd').disabled || date.value !== iso(addD(new Date(), -1))) throw Error('отмена оценки');
         date.max = '2020-01-02'; date.value = '2020-01-01'; date.dispatchEvent(new Event('input'));
         date.defaultValue = date.value; // новая дата «вчера» совпала с явно выбранной
         window.dispatchEvent(new Event('focus'));

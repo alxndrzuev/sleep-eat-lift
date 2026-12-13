@@ -46,7 +46,7 @@ test('если таблицу утр не удалось заменить, от�
   const write = store.write;
   t.mock.method(store, 'write', (d, name, rows) => {
     if (name === 'alcohol_check.csv') throw Error('занято');
-    write(d, name, rows);
+    return write(d, name, rows);
   });
   for (const run of [() => alcohol.answer(dir, morning, 'много'), () => alcohol.add(dir, day, 'много', 'Тест', morning),
                      () => alcohol.removeEvening(dir, day)]) {
@@ -54,6 +54,36 @@ test('если таблицу утр не удалось заменить, от�
     assert.deepStrictEqual(store.read(dir, 'events.csv'), old);
     assert.strictEqual(store.read(dir, 'alcohol_check.csv')[0].status, '?');
   }
+});
+
+test('при сбое записи утра откат не затирает добавленное другой программой событие', t => {
+  const dir = tmp(), write = store.write;
+  const other = {start: '2026-10-01', end: '2026-10-02', type: 'поездка', description: 'Тур', level: ''};
+  t.mock.method(store, 'write', (d, name, rows) => {
+    if (name === 'alcohol_check.csv') {
+      write(d, 'events.csv', [...store.read(d, 'events.csv'), other]);
+      throw Error('занято');
+    }
+    return write(d, name, rows);
+  });
+  assert.throws(() => alcohol.answer(dir, '2026-11-16', 'мало'), /откат отменён/);
+  assert.deepStrictEqual(store.read(dir, 'events.csv')[0], other);
+});
+
+test('снимок защищает добавление, ответ и удаление, дата и вид события сравниваются без пробелов', () => {
+  const dir = tmp(), day = '2026-11-15';
+  const event = {start: ' ' + day + ' ', end: day, type: ' алкоголь ', level: 'мало'};
+  const old = [{...event, description: 'А'}, {...event, description: 'Б'}];
+  store.write(dir, 'events.csv', old);
+  assert.strictEqual(alcohol.add(dir, day, 'много', 'В', day, []).ok, false);
+  assert.strictEqual(alcohol.answer(dir, '2026-11-16', 'много', []).ok, false);
+  assert.strictEqual(alcohol.removeEvening(dir, day, []).ok, false);
+  assert.deepStrictEqual(store.read(dir, 'events.csv'), old);
+  assert.strictEqual(store.read(dir, 'alcohol_check.csv')[0].status, '?');
+  const expected = old.map(e => [e.description, e.level, e.end]);
+  assert.ok(alcohol.add(dir, day, 'много', 'В', day, expected).ok);
+  assert.deepStrictEqual(store.read(dir, 'events.csv'), [old[0], {...event, description: 'В', level: 'много'}]);
+  assert.strictEqual(alcohol.removeEvening(dir, day, expected).ok, false);
 });
 
 test('сохранение проверяет показанные записи вечера, включая правки после первого сохранения и дубли', () => {

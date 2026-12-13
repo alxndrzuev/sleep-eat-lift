@@ -17,10 +17,10 @@ contextBridge.exposeInMainWorld('health', {
   addSupplement: vals => ipcRenderer.invoke('health:supplementAdd', vals),
   stopSupplement: vals => ipcRenderer.invoke('health:supplementStop', vals),
   removeSupplement: vals => ipcRenderer.invoke('health:supplementRemove', vals),
-  answerAlcohol: (morning, value) => ipcRenderer.invoke('health:alcohol', morning, value),
-  addAlcohol: (evening, level, note) => ipcRenderer.invoke('health:alcoholAdd', evening, level, note),
+  answerAlcohol: (morning, value, page) => ipcRenderer.invoke('health:alcohol', morning, value, page),
+  addAlcohol: (evening, level, note, page) => ipcRenderer.invoke('health:alcoholAdd', evening, level, note, page),
   editAlcohol: (evening, changes) => ipcRenderer.invoke('health:alcoholEdit', evening, changes),
-  removeAlcohol: evening => ipcRenderer.invoke('health:alcoholRemove', evening),
+  removeAlcohol: (evening, page) => ipcRenderer.invoke('health:alcoholRemove', evening, page),
   openDataFolder: () => ipcRenderer.invoke('health:folder'),
   changeDataFolder: () => ipcRenderer.invoke('health:changeFolder'),
   // профили: список, переключить, создать, переименовать, удалить; вес вручную (окно загрузки фото)

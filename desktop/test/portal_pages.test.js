@@ -289,6 +289,24 @@ test('«Настройки»: подсказки целей — на выбра�
   assert.ok(s.includes('v.lastError || authErr[name]'), 'show() держит ошибку входа');
 });
 
+test('после смены профиля действия со старой страницы не затрагивают другой профиль', async () => {
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const handlers = {}, calls = [];
+  const ctx = {profileEpoch: 1, need: () => 'test', today: () => '2026-12-10', answer: fn => fn(),
+    ipc: (name, fn) => { handlers[name] = fn; }, alcohol: new Proxy({}, {get: (_, key) => () => calls.push(key)})};
+  vm.runInNewContext(main.slice(main.indexOf('const forEvening = '), main.indexOf("ipc('health:folder'")), ctx);
+  const page = {profileEpoch: 1, expected: [], note: 'Текст'};
+  const args = {alcohol: ['мало'], alcoholEdit: [], alcoholAdd: ['мало', 'Текст'], alcoholRemove: []};
+  for (const [name, fields] of Object.entries(args)) {
+    const handle = handlers['health:' + name];
+    ctx.profileEpoch = 1;
+    await handle('2026-12-09', ...fields, page);
+    ctx.profileEpoch = 2;
+    assert.strictEqual((await handle('2026-12-09', ...fields, page)).ok, false);
+  }
+  assert.deepStrictEqual(calls, ['answer', 'editEvening', 'add', 'removeEvening']);
+});
+
 test('unsaved input survives a background update: nav.js marks typing, main.js reloads only an idle page; buttons «Обновить» reload', () => {
   const nav = source('nav.js'), main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
   assert.ok(nav.includes('document.addEventListener("input"') && nav.includes('window.selEditing = true'), 'ввод человека отмечается');

@@ -84,6 +84,7 @@ function write(dir, name, rows) {
   const sorted = rows.slice().sort((a, b) => ((a[k] || '') < (b[k] || '') ? -1 : (a[k] || '') > (b[k] || '') ? 1 : 0));
   const lines = [cols.join(',')].concat(sorted.map(r => cols.map(c => quote(r[c] == null ? '' : String(r[c]))).join(',')));
   atomicWrite(path.join(dir, name), lines.join('\n') + '\n');
+  return sorted;   // порядок записанных строк для проверки перед откатом
 }
 
 /** Записать файл целиком: во временный рядом (новый, свой у процесса — не по чужой ссылке и не поверх записи
@@ -189,9 +190,9 @@ function raw(dir, today, mods) {
 }
 
 /** Скрипт app://h/data/data.js — `const RAW = …` из CSV прямо сейчас (на диск не пишется); расчёт — portal/dataset.js. */
-function dataJs(dir, today, mods) {
+function dataJs(dir, today, mods, profileEpoch) {
   return '// Собрано приложением SEL из CSV при открытии страницы; расчёт — portal/dataset.js\nconst RAW = ' +
-    JSON.stringify(raw(dir, today, mods)) + ';\n';
+    JSON.stringify({...raw(dir, today, mods), profileEpoch}) + ';\n';
 }
 
 /** README.md в папке данных — описание файлов для того, кто читает папку (человек или LLM); шаблон — data_readme.md.
