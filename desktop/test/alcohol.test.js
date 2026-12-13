@@ -39,6 +39,20 @@ test('unknown morning or bad date rejected', () => {
   assert.deepStrictEqual(alcohol.answer(dir, '../x', true), {ok: false, error: 'Нет такой ночи в разметке'});
 });
 
+test('повторное «Не было» не стирает комментарий и не меняет утро на «нет»', () => {
+  for (const note of ['Встреча', 'подтверждено в приложении', 'добавлено вручную']) {
+    const dir = tmp();
+    alcohol.answer(dir, '2026-11-16', 'мало');
+    alcohol.editEvening(dir, '2026-11-15', {note});
+    const before = store.read(dir, 'events.csv');
+    const r = alcohol.answer(dir, '2026-11-16', 'нет');
+    assert.strictEqual(r.ok, false);
+    assert.match(r.error, /удалить/);
+    assert.deepStrictEqual(store.read(dir, 'events.csv'), before);
+    assert.strictEqual(store.read(dir, 'alcohol_check.csv')[0].status, 'да');
+  }
+});
+
 test('fromDate: last 30 days', () => {
   assert.strictEqual(alcohol.fromDate('2026-11-21'), '2026-10-22');
 });

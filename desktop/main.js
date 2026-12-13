@@ -175,7 +175,7 @@ function reload() { if (win && !win.isDestroyed()) win.webContents.reload(); }
  *  будут после сохранения или «Обновить» под заголовком. */
 function reloadIfIdle() {
   if (!win || win.isDestroyed()) return;
-  win.webContents.executeJavaScript('!!window.selEditing', true)
+  win.webContents.executeJavaScript('window.selReloadPending = !!window.selEditing', true)
     .then(editing => { if (editing) log.info('на странице несохранённый ввод — после обновления не перезагружаю'); else reload(); })
     .catch(() => reload());
 }

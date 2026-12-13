@@ -321,7 +321,9 @@ const lvOf = x => LVOLD[x] || x || '';
 const ALC=(()=>{ const yes={}, q={}, lvl={};
   (DATA.events||[]).filter(e=>(e.type||'').trim()==='алкоголь'&&e.start).forEach(e=>{
     const d=e.start.slice(0,10);
-    yes[d]=['подтверждено в приложении','добавлено вручную'].includes(e.description)?'':e.description||'';
+    // Пустая служебная пометка или такая же фраза, введённая человеком (alcohol.userNote).
+    const note=e.description||'';
+    yes[d]=/^\\*(подтверждено в приложении|добавлено вручную)$/.test(note)?(note.startsWith('\\')?note.slice(1):''):note;
     if(e.level) lvl[d]=e.level;
   });
   (DATA.alcohol_check||[]).forEach(a=>{ const ev=iso(addD(P(a.date),-1));
@@ -358,12 +360,23 @@ function alcohol(){
   const Q=Object.keys(q).sort().reverse();
   if(window.health){
     if($('#alask').hidden) alask(Q,q);   // при смене периода или размера окна оставляем набранное в полях
+    else refreshAlcoholDate();
     return;
   }
   $('#alpending').innerHTML = Q.length
     ? `<b>Под вопросом:</b> ${Q.map(d=>{ const a=q[d]; return `${fmtW(P(d))} ${fmtD(P(d))} <span class="muted">(HRV ${a.hrv_dev_pct}%, пульс +${a.rhr_dev}${a.kind==='болезнь?'?', похоже на болезнь':''})</span>`; }).join(' · ')} — ответь кнопкой в Telegram.
        <br><span class="muted">«Под вопросом» — утро, когда HRV ниже нормы на 25%+ и пульс покоя выше на 5+: так у тебя выглядит алкоголь (или начало болезни).</span>`
     : '';
+}
+
+// Окно может пережить полночь. В начатой записи оставляем выбранную дату, в пустой — вчера.
+function refreshAlcoholDate(){
+  const date=$('#aldate'), now=new Date();
+  if(date.max===iso(now)) return;
+  const previous=date.value, started=previous!==date.defaultValue || $('#alnote').value || $('#alask .lv.on');
+  date.max=iso(now);
+  date.defaultValue=iso(addD(now,-1));
+  date.value=started?previous:date.defaultValue;
 }
 
 // приложение: ночи под вопросом — «Мало / Умеренно / Много / Не было» (оценка по сигналу подсвечена),
@@ -393,41 +406,66 @@ function alask(Q,q){
     (evenings.length?`<div class="recent"><h3>Отмеченные вечера</h3>${evenings.slice(0,8).map(eveningRow).join('')}
       ${older.length?`<details><summary>Более ранние вечера (${older.length})</summary>${older.map(eveningRow).join('')}</details>`:''}</div>`:'')+
     `<div class="done">Мало — 1–2 порции (бокал вина, кружка пива), умеренно — 3–4, много — 5 и больше. Оценка «по сигналу» — по тому, как отреагировал организм (HRV и пульс утром), а не по выпитому.</div>`;
-  const busy=(el,on)=>el.querySelectorAll('button,input,select').forEach(x=>x.disabled=on);
-  const done=res=>{ if(res&&res.ok) location.reload(); else alert((res&&res.error)||'Не получилось сохранить'); };
-  box.querySelectorAll('.row').forEach(r=>r.querySelectorAll('button').forEach(b=>b.onclick=async()=>{
-    busy(r,true); const res=await window.health.answerAlcohol(r.dataset.m, b.dataset.v); if(!(res&&res.ok)) busy(r,false); done(res); }));
+  window.addEventListener('focus',refreshAlcoholDate);
+  box.querySelector('.addrow').addEventListener('pointerdown',refreshAlcoholDate);
+  setInterval(refreshAlcoholDate,60000);
   let pick='';
-  box.querySelectorAll('.addrow .lv').forEach(b=>b.onclick=()=>{ pick=b.dataset.v; box.querySelectorAll('.addrow .lv').forEach(x=>x.classList.toggle('on',x===b)); $('#aladd').disabled=false; });
-  $('#aladd').onclick=async()=>{ const res=await window.health.addAlcohol($('#aldate').value, pick, $('#alnote').value);
-    if(res&&res.ok) location.reload(); else $('#alerr').textContent=(res&&res.error)||'Не получилось сохранить'; };
+  const adding=()=>!!(pick || $('#alnote').value || $('#aldate').value!==$('#aldate').defaultValue);
+  const editing=()=>!!box.querySelector('.save:not([hidden])');
+  const drafts=()=>{
+    window.selEditing=editing() || adding();
+    if(!window.selEditing && window.selReloadPending) location.reload();
+  };
+  // Эти действия перечитывают все данные. Не теряем правки других строк при перезагрузке.
+  const submit=async(run,add=false)=>{
+    if(box.inert || box.querySelector('.save:disabled')) return;
+    if((editing() || (!add && adding())) && !confirm('Есть несохранённые изменения. Продолжить без сохранения?')) return;
+    box.inert=true;
+    const res=await run().catch(()=>null);
+    if(res && res.ok) return location.reload();
+    box.inert=false;
+    const error=res?.error || 'Не получилось сохранить';
+    if(add) $('#alerr').textContent=error; else alert(error);
+  };
+  box.querySelectorAll('.row').forEach(r=>r.querySelectorAll('button').forEach(b=>{
+    b.onclick=()=>submit(()=>window.health.answerAlcohol(r.dataset.m,b.dataset.v));
+  }));
+  $('#alnote').oninput=$('#aldate').oninput=drafts;
+  box.querySelectorAll('.addrow .lv').forEach(b=>b.onclick=()=>{
+    refreshAlcoholDate();
+    pick=b.dataset.v; box.querySelectorAll('.addrow .lv').forEach(x=>x.classList.toggle('on',x===b));
+    $('#aladd').disabled=false; drafts();
+  });
+  $('#aladd').onclick=()=>submit(()=>window.health.addAlcohol($('#aldate').value,pick,$('#alnote').value),true);
   box.querySelectorAll('.rrow').forEach(r=>{
     const d=r.dataset.e, sel=r.querySelector('select'), tag=sel.parentNode, note=r.querySelector('input'), sv=r.querySelector('.save');
+    // Однострочное поле убирает переносы из value. При смене одной оценки исходный текст в CSV не трогаем.
+    let saved=note.value;
     const changes=()=>{
       const fields={};
       if(sel.value!==sel.dataset.was) fields.level=sel.value;
-      if(note.value.trim()!==note.defaultValue) fields.note=note.value.trim();
+      if(note.value.trim()!==saved) fields.note=note.value.trim();
       return fields;
     };
     const changed=()=>{
       sv.hidden=!Object.keys(changes()).length;
-      window.selEditing=!!(box.querySelector('.save:not([hidden])') || pick || $('#alnote').value || $('#aldate').value!==yest);
+      drafts();
     };
     sel.onchange=()=>{ tag.className='lvtag pick'+(sel.value?'':' none'); tag.style.cssText=tagBg(sel.value); changed(); };
     note.oninput=changed;
     note.onkeydown=e=>{
       if(e.isComposing) return;
       if(e.key==='Enter' && !sv.hidden) sv.click();
-      if(e.key==='Escape'){ note.value=note.defaultValue; changed(); }
+      if(e.key==='Escape'){ note.value=saved; changed(); }
     };
     sv.onclick=async()=>{
       const fields=changes();
-      busy(r,true);
+      r.inert=sv.disabled=true;
       const res=await window.health.editAlcohol(d,fields).catch(()=>null);
-      busy(r,false);
-      if(!res || !res.ok) return done(res);
+      r.inert=sv.disabled=false;
+      if(!res || !res.ok) return alert(res?.error || 'Не получилось сохранить');
       // Обновляем только этот вечер и календарь, сохраняя черновики в соседних строках.
-      if(fields.note!==undefined) ALC.yes[d]=note.defaultValue=note.value=fields.note;
+      if(fields.note!==undefined) ALC.yes[d]=saved=note.value=fields.note;
       if(fields.level){
         ALC.lvl[d]=sel.dataset.was=fields.level;
         sel.querySelector('option[value=""]')?.remove();
@@ -436,8 +474,9 @@ function alask(Q,q){
       changed();
     };
   });
-  box.querySelectorAll('.del').forEach(b=>b.onclick=async()=>{
-    if(!confirm(`Убрать алкоголь вечером ${fmtDY(P(b.dataset.e))}?`)) return; done(await window.health.removeAlcohol(b.dataset.e)); });
+  box.querySelectorAll('.del').forEach(b=>b.onclick=()=>{
+    if(confirm(`Убрать алкоголь вечером ${fmtDY(P(b.dataset.e))}?`)) return submit(()=>window.health.removeAlcohol(b.dataset.e));
+  });
 }
 
 function alcal(yes,q){

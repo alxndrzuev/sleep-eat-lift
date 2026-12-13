@@ -338,16 +338,28 @@ test('«Восстановление»: комментарий без оценк
   store.init(dir);
   store.write(dir, 'whoop_daily.csv', days(20, {recovery: '60', hrv: '70', rhr: '55'}));
   store.write(dir, 'events.csv', days(8).map(({date}, i) => ({start: date, end: date, type: 'алкоголь',
-    level: 'мало', description: i ? 'добавлено вручную' : 'Тест ">' + TAG})));
+    level: 'мало', description: i === 7 ? 'Первая\nВторая' : i ? 'добавлено вручную' : 'Тест ">' + TAG})));
+  const alcohol = require('../alcohol');
+  alcohol.editEvening(dir, '2026-11-07', {note: 'подтверждено в приложении'});
+  alcohol.add(dir, '2026-11-06', 'мало', 'добавлено вручную', '2026-11-21');
   store.write(dir, 'alcohol_check.csv', [{date: '2026-11-10', status: 'да'}]);
   const base = site(dir);
   try {
     fs.appendFileSync(path.join(base, 'data', 'data.js'), ERRS + `
       window.health = {status: async () => ({}), onStatus() {}, editAlcohol: async (day, changes) => {
+        if (day === '2026-11-08' && changes.level === 'много' && !('note' in changes)) return {ok: true};
         if (day !== '2026-11-09' || changes.note !== 'Ужин' || 'level' in changes) throw Error('неверная запись');
         return {ok: true};
       }};
+      window.alert = text => {throw Error(text)};
       window.addEventListener('load', async () => {
+        const notes = [...document.querySelectorAll('.rrow input')].map(input => input.value);
+        if (notes[2] !== 'подтверждено в приложении' || notes[3] !== 'добавлено вручную' || notes[4] !== '')
+          throw Error('служебная пометка и комментарий');
+        const second = document.querySelectorAll('.rrow')[1], select = second.querySelector('select');
+        select.value = 'много'; select.dispatchEvent(new Event('change'));
+        await second.querySelector('.save').onclick();
+        if (select.dataset.was !== 'много') throw Error('оценка многострочной записи');
         const draft = $('.recent details input'), input = $('.rrow input'), save = $('.rrow .save');
         if (!save.hidden || input.value || draft.value !== ${JSON.stringify('Тест ">' + TAG)}) throw Error('исходное состояние');
         draft.value = 'Черновик'; draft.dispatchEvent(new Event('input'));
@@ -357,15 +369,53 @@ test('«Восстановление»: комментарий без оценк
         input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
         await new Promise(resolve => setTimeout(resolve, 0));
         $('#alhm [data-d="2026-11-09"]').dispatchEvent(new MouseEvent('mouseenter'));
-        if (save.hidden && input.defaultValue === 'Ужин' && draft.value === 'Черновик' && window.selEditing &&
+        if (save.hidden && input.value === 'Ужин' && draft.value === 'Черновик' && window.selEditing &&
             $('.alcal .tip').textContent.includes('Ужин'))
           document.documentElement.dataset.saved = 'yes';
       });`);
     const dom = render(base, 'recovery.html');
     hasNot(dom, 'data-errors');
     hasNot(dom, 'id="injected"');
-    hasNot(dom, 'добавлено вручную');
     has(dom, 'data-saved="yes"');
+  } finally { fs.rmSync(base, {recursive: true, force: true}); fs.rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('«Восстановление»: смена дня, отмена действий при открытом черновике, отложенное обновление', {skip}, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'health-render-data-'));
+  store.init(dir);
+  store.write(dir, 'whoop_daily.csv', days(20, {recovery: '60', hrv: '70', rhr: '55'}));
+  store.write(dir, 'events.csv', [{start: '2026-11-09', type: 'алкоголь'}, {start: '2026-11-08', type: 'алкоголь'}]);
+  store.write(dir, 'alcohol_check.csv', [{date: '2026-11-18', status: '?'}]);
+  const base = site(dir);
+  try {
+    fs.appendFileSync(path.join(base, 'data', 'data.js'), ERRS + `
+      window.health = {status: async () => ({}), onStatus() {}, editAlcohol: async () => ({ok:true})};
+      window.addEventListener('load', async () => {
+        const date = $('#aldate'), note = $('.rrow input');
+        if (!sessionStorage.getItem('saved')) {
+          note.value = 'Ужин'; note.dispatchEvent(new Event('input'));
+          window.selReloadPending = true;
+          sessionStorage.setItem('saved','1');
+          await $('.rrow .save').onclick(); // после сохранения последней правки страница перечитает данные
+          return;
+        }
+        date.max = '2020-01-02'; date.defaultValue = date.value = '2020-01-01';
+        $('#range button').click();
+        if (date.value !== iso(addD(new Date(), -1)) || date.max !== iso(new Date())) throw Error('вчера');
+        date.max = '2020-01-02'; date.value = '2020-01-01';
+        window.dispatchEvent(new Event('focus'));
+        if (date.value !== '2020-01-01' || date.max !== iso(new Date())) throw Error('выбор даты');
+        note.value = 'Черновик'; note.dispatchEvent(new Event('input'));
+        let warnings = 0;
+        window.confirm = message => {if (message.includes('без сохранения')) { warnings++; return false; } return true;};
+        $('.addrow .lv').click();
+        $('#aladd').click(); $('.row .no').click(); document.querySelectorAll('.rrow .del')[1].click();
+        if (warnings !== 3 || note.value !== 'Черновик') throw Error('черновик потерян');
+        document.documentElement.dataset.refreshed = 'yes';
+      });`);
+    const dom = render(base, 'recovery.html');
+    hasNot(dom, 'data-errors');
+    has(dom, 'data-refreshed="yes"');
   } finally { fs.rmSync(base, {recursive: true, force: true}); fs.rmSync(dir, {recursive: true, force: true}); }
 });
 
