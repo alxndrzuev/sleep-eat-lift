@@ -78,8 +78,11 @@ const eveningDay = e => (e.start || '').trim().slice(0, 10);
 const isAlcOn = evening => e => eveningDay(e) === evening && (e.type || '').trim() === 'алкоголь';
 
 // Страница видит снимок на момент открытия, включая дубли. Не пишем поверх другой версии.
-const snapshot = rows => rows.map(e => [e.description, e.level.trim(), e.end.trim()]);
+const events = dir => store.sortedRows('events.csv', store.read(dir, 'events.csv'));
+const snapshot = rows => rows.map(e => [e.description, e.level.trim(), e.end.trim(), e.start.trim()]);
 const stale = (hits, expected) => expected !== undefined && !isDeepStrictEqual(snapshot(hits), expected);
+const staleMorning = (dir, m, expected) => expected !== undefined &&
+  !isDeepStrictEqual(m ? store.load(dir, 'alcohol_check.csv', [m])[0] : null, expected);
 const conflict = () => ({ok: false, error: 'Запись за этот вечер изменилась. Скопируйте несохранённый текст и обновите страницу.'});
 
 // До 2.6 SEL всегда убирала пробелы по краям. Только у буквального совпадения со служебной
@@ -101,24 +104,21 @@ function saveEvening(dir, before, after, mornings) {
   if (!mornings) return;
   try { store.write(dir, 'alcohol_check.csv', mornings); }
   catch (err) {
-    if (written) {
-      if (!isDeepStrictEqual(store.read(dir, 'events.csv'), written))
-        throw new Error('Не удалось сохранить утреннюю отметку. События уже изменены, откат отменён. Обновите страницу и проверьте вечер.');
-      store.write(dir, 'events.csv', before);
-    }
+    if (written) store.restore(dir, 'events.csv', before, written);
     throw err;
   }
 }
 
 /** Ответ про утро morning: 'мало' | 'умеренно' | 'много' (был; true — был, без оценки) или 'нет' / false.
  *  Был — статус «да» и вечер в events.csv с уровнем; не был — «нет», вечер, добавленный приложением, убрать. */
-function answer(dir, morning, value, expected) {
+function answer(dir, morning, value, expected, expectedMorning) {
   const yes = value === true || LEVELS.includes(value), no = value === false || value === 'нет';
   if (!yes && !no) return {ok: false, error: 'Неизвестный ответ'};
   const rows = store.read(dir, 'alcohol_check.csv');
-  const row = rows.find(r => r.date === morning);
+  const row = rows.find(r => r.date.trim() === morning);
+  if (staleMorning(dir, row, expectedMorning)) return conflict();
   if (!row) return {ok: false, error: 'Нет такой ночи в разметке'};
-  const evening = addDays(morning, -1), ev = store.read(dir, 'events.csv');
+  const evening = addDays(morning, -1), ev = events(dir);
   const hits = ev.filter(isAlcOn(evening));
   if (stale(hits, expected)) return conflict();
   let next = ev;
@@ -137,14 +137,16 @@ function answer(dir, morning, value, expected) {
 const validDay = d => /^\d{4}-\d{2}-\d{2}$/.test(d || '') && new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) === d;
 
 /** Добавить вечер с алкоголем вручную (evening — дата вечера). Утро после, если было под вопросом, — «да». */
-function add(dir, evening, lvl, note, today, expected) {
+function add(dir, evening, lvl, note, today, expected, expectedMorning) {
   if (!validDay(evening) || evening < '2000-01-01') return {ok: false, error: 'Неверная дата'};
   if (evening > today) return {ok: false, error: 'Дата — не позже сегодня'};
   if (!LEVELS.includes(lvl)) return {ok: false, error: 'Выберите: мало, умеренно или много'};
-  const ev = store.read(dir, 'events.csv');
+  const ev = events(dir);
   if (stale(ev.filter(isAlcOn(evening)), expected)) return conflict();
   const next = withEvening(ev, evening, lvl, userNote(note || ''), 'добавлено вручную');
-  const rows = store.read(dir, 'alcohol_check.csv'), m = rows.find(r => r.date === addDays(evening, 1));
+  const morning = addDays(evening, 1);
+  const rows = store.read(dir, 'alcohol_check.csv'), m = rows.find(r => r.date.trim() === morning);
+  if (staleMorning(dir, m, expectedMorning)) return conflict();
   const change = m && m.status !== 'да';
   if (change) m.status = 'да';   // и прежнее «нет»: вечер добавлен руками
   saveEvening(dir, ev, next, change ? rows : null);
@@ -153,7 +155,7 @@ function add(dir, evening, lvl, note, today, expected) {
 
 /** Изменить только переданные поля отмеченного вечера. Пустой комментарий стирает текст.
  *  У старых отметок бывает только «да» по утру после, без события и оценки. */
-function editEvening(dir, evening, {level: lvl, note, expected}) {
+function editEvening(dir, evening, {level: lvl, note, expected, expectedMorning}) {
   if (!validDay(evening)) return {ok: false, error: 'Неверная дата'};
   if (lvl === undefined && note === undefined) return {ok: false, error: 'Нет изменений'};
   if (lvl !== undefined && !LEVELS.includes(lvl)) return {ok: false, error: 'Выберите: мало, умеренно или много'};
@@ -161,30 +163,32 @@ function editEvening(dir, evening, {level: lvl, note, expected}) {
     if (typeof note !== 'string' || note.length > 80) return {ok: false, error: 'Комментарий должен быть не длиннее 80 символов'};
     note = userNote(note);
   }
-  const ev = store.read(dir, 'events.csv'), hits = ev.filter(isAlcOn(evening));
+  const ev = events(dir), hits = ev.filter(isAlcOn(evening));
   if (stale(hits, expected)) return conflict();
+  const morning = addDays(evening, 1);
+  const m = store.read(dir, 'alcohol_check.csv').find(r => r.date.trim() === morning);
+  if (staleMorning(dir, m, expectedMorning)) return conflict();
   let next = ev;
   if (hits.length) {
     if (lvl !== undefined) hits.forEach(e => { e.level = lvl; });
     if (note !== undefined) hits.at(-1).description = note;   // в списке видно описание последней записи за вечер
   } else {
-    const morning = addDays(evening, 1);
-    const m = store.read(dir, 'alcohol_check.csv').find(r => r.date === morning);
-    if (!m || m.status !== 'да') return {ok: false, error: 'Этот вечер не отмечен'};
+    if (!m || m.status.trim() !== 'да') return {ok: false, error: 'Этот вечер не отмечен'};
     next = withEvening(ev, evening, lvl, note);
   }
-  store.write(dir, 'events.csv', next);
-  return expected === undefined ? {ok: true} : {ok: true, expected: snapshot(next.filter(isAlcOn(evening)))};
+  const written = store.write(dir, 'events.csv', next);
+  return expected === undefined ? {ok: true} : {ok: true, expected: snapshot(written.filter(isAlcOn(evening)))};
 }
 
 /** Убрать вечер с алкоголем: события этого вечера; утро после — снова «?», если был сигнал Whoop, иначе строка удаляется. */
-function removeEvening(dir, evening, expected) {
+function removeEvening(dir, evening, expected, expectedMorning) {
   if (!validDay(evening)) return {ok: false, error: 'Неверная дата'};
-  const ev = store.read(dir, 'events.csv');
+  const ev = events(dir);
   if (stale(ev.filter(isAlcOn(evening)), expected)) return conflict();
   const next = ev.filter(e => !isAlcOn(evening)(e));
   const morning = addDays(evening, 1), rows = store.read(dir, 'alcohol_check.csv');
-  const m = rows.find(r => r.date === morning);
+  const m = rows.find(r => r.date.trim() === morning);
+  if (staleMorning(dir, m, expectedMorning)) return conflict();
   if (m) m.status = '?';
   saveEvening(dir, ev, next, !m ? null : m.hrv_dev_pct !== '' ? rows : rows.filter(r => r !== m));
   return {ok: true};

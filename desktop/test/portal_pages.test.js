@@ -289,20 +289,30 @@ test('«Настройки»: подсказки целей — на выбра�
   assert.ok(s.includes('v.lastError || authErr[name]'), 'show() держит ошибку входа');
 });
 
-test('после смены профиля действия со старой страницы не затрагивают другой профиль', async () => {
+test('после смены профиля старые запросы отклоняются даже при возврате в прежний профиль', async t => {
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
   const handlers = {}, calls = [];
-  const ctx = {profileEpoch: 1, need: () => 'test', today: () => '2026-12-10', answer: fn => fn(),
+  const ROOT = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sel-profiles-'));
+  t.after(() => fs.rmSync(ROOT, {recursive: true, force: true}));
+  const profiles = require('../profiles'), today = () => '2026-12-10';
+  const first = profiles.create(ROOT, 'А', today()), second = profiles.create(ROOT, 'Б', today());
+  const ctx = {ROOT, profiles, today, store: require('../store'), datadir: require('../datadir'),
+    TEST: true, app: {getVersion: () => '2.6.0'}, updaterLib: {create: () => ({})}, services: {}, log: {info() {}}, pending: {},
+    Response, isDataJs: () => true, CSP: '', profileEpoch: 0, need: () => ctx.DATA, answer: fn => fn(),
     ipc: (name, fn) => { handlers[name] = fn; }, alcohol: new Proxy({}, {get: (_, key) => () => calls.push(key)})};
+  vm.runInNewContext(main.slice(main.indexOf('function openProfile('), main.indexOf('/** Переключиться на профиль')), ctx);
+  vm.runInNewContext(main.slice(main.indexOf('function serve(req)'), main.indexOf('  if (isPhotosIndex(req.url))')) + '}', ctx);
   vm.runInNewContext(main.slice(main.indexOf('const forEvening = '), main.indexOf("ipc('health:folder'")), ctx);
-  const page = {profileEpoch: 1, expected: [], note: 'Текст'};
+  ctx.openProfile(first.id);
+  const js = await ctx.serve({url: 'app://h/data/data.js'}).text();
+  const page = {profileEpoch: vm.runInNewContext(js + '\nRAW.profileEpoch'), expected: [], expectedMorning: null, note: 'Текст'};
   const args = {alcohol: ['мало'], alcoholEdit: [], alcoholAdd: ['мало', 'Текст'], alcoholRemove: []};
-  for (const [name, fields] of Object.entries(args)) {
-    const handle = handlers['health:' + name];
-    ctx.profileEpoch = 1;
-    await handle('2026-12-09', ...fields, page);
-    ctx.profileEpoch = 2;
-    assert.strictEqual((await handle('2026-12-09', ...fields, page)).ok, false);
+  const request = ([name, fields]) => handlers['health:' + name]('2026-12-09', ...fields, page);
+  for (const action of Object.entries(args)) await request(action);
+  for (const profile of [second, first]) {
+    ctx.openProfile(profile.id);
+    assert.strictEqual(ctx.DATA, profile.dir);
+    for (const action of Object.entries(args)) assert.strictEqual((await request(action)).ok, false);
   }
   assert.deepStrictEqual(calls, ['answer', 'editEvening', 'add', 'removeEvening']);
 });

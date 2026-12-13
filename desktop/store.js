@@ -79,12 +79,43 @@ function read(dir, name) {
   return rows.filter(r => r.length > 1 || r[0] !== '').map(r => Object.fromEntries(all.map(c => [c, r[head.indexOf(c)] ?? ''])));
 }
 
+function sortedRows(name, rows) {
+  const k = sortOf(name), key = r => name === 'events.csv' ? String(r[k] || '').trim() : r[k] || '';
+  return rows.slice().sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
+}
+
 function write(dir, name, rows) {
-  const cols = SCHEMA.schema[name], k = sortOf(name);
-  const sorted = rows.slice().sort((a, b) => ((a[k] || '') < (b[k] || '') ? -1 : (a[k] || '') > (b[k] || '') ? 1 : 0));
+  const cols = SCHEMA.schema[name], sorted = sortedRows(name, rows);
   const lines = [cols.join(',')].concat(sorted.map(r => cols.map(c => quote(r[c] == null ? '' : String(r[c]))).join(',')));
   atomicWrite(path.join(dir, name), lines.join('\n') + '\n');
   return sorted;   // порядок записанных строк для проверки перед откатом
+}
+
+/** Откат после сбоя записи второй таблицы. Захватываем текущий файл переименованием и
+ *  проверяем именно его. Если за это время на прежнее место уже записали файл, не заменяем
+ *  его: обе версии для восстановления остаются внутри профиля. */
+function restore(dir, name, before, written) {
+  const tmp = fs.mkdtempSync(path.join(dir, 'sel-restore-')), current = path.join(tmp, 'current');
+  const dest = path.join(dir, name), saved = path.join(current, name);
+  try {
+    fs.mkdirSync(current);
+    write(tmp, name, before);
+    fs.renameSync(dest, saved);
+    let unchanged = false;
+    try { unchanged = require('node:util').isDeepStrictEqual(read(current, name), written); }
+    finally {
+      const src = unchanged ? path.join(tmp, name) : saved;
+      try { fs.linkSync(src, dest); }  // установка без замены чужого файла
+      catch (e) {
+        if (e.code === 'EEXIST') throw e;
+        fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL);   // том без жёстких ссылок
+      }
+    }
+    if (!unchanged) throw new Error('файл изменился');
+  } catch {
+    throw new Error('Не удалось сохранить утреннюю отметку, откат отменён. Проверьте вечер. Копии в папке профиля: ' + path.basename(tmp));
+  }
+  fs.rmSync(tmp, {recursive: true, force: true});
 }
 
 /** Записать файл целиком: во временный рядом (новый, свой у процесса — не по чужой ссылке и не поверх записи
@@ -141,8 +172,8 @@ function remove(dir, name, keys) {
 
 // ---------- RAW для страниц портала ----------
 /** Строки CSV для портала: числа — числами (кроме schema.json → text), пустое → null, по дате. */
-function load(dir, name) {
-  return read(dir, name).map((row, i) => {
+function load(dir, name, rows = read(dir, name)) {
+  return rows.map((row, i) => {
     const r = {};
     for (const [c, v0] of Object.entries(row)) {
       // Сверяем с исходным описанием при правке вечера, в том числе с пробелами по краям.
@@ -207,4 +238,4 @@ function writeReadme(dir) {
   fs.renameSync(f + '.tmp', f);
 }
 
-module.exports = {dataDir, init, read, write, upsert, remove, load, raw, dataJs, writeReadme, modules, fmtNum, readJson, readSync, saveSync, SCHEMA, atomicWrite};
+module.exports = {dataDir, init, read, write, sortedRows, restore, upsert, remove, load, raw, dataJs, writeReadme, modules, fmtNum, readJson, readSync, saveSync, SCHEMA, atomicWrite};

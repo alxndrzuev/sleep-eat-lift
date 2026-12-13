@@ -324,7 +324,7 @@ const ALC=(()=>{ const yes={}, q={}, lvl={}, snapshots={};
     // Пустая служебная пометка или такая же фраза, введённая человеком (alcohol.userNote).
     const note=e.description||'';
     yes[d]=['подтверждено в приложении','добавлено вручную'].includes(note)?'':note.trim();
-    (snapshots[d] ||= []).push([note,e.level||'',e.end||'']);
+    (snapshots[d] ||= []).push([note,e.level||'',e.end||'',e.start.trim()]);
     if(e.level) lvl[d]=e.level;
   });
   (DATA.alcohol_check||[]).forEach(a=>{ const ev=iso(addD(P(a.date),-1));
@@ -420,7 +420,7 @@ function alask(Q,q){
     window.selEditing=editing() || adding();
     if(!window.selEditing && window.selReloadPending) location.reload();
   };
-  const snapshot=d=>({profileEpoch:RAW.profileEpoch,expected:ALC.snapshots[d]||[]});
+  const snapshot=d=>({profileEpoch:RAW.profileEpoch,expected:ALC.snapshots[d]||[],expectedMorning:AC[iso(addD(P(d),1))]||null});
   // Эти действия перечитывают все данные. Не теряем правки других строк при перезагрузке.
   const submit=async(run,add=false)=>{
     if(box.inert) return;

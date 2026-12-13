@@ -349,13 +349,13 @@ test('«Восстановление»: комментарий без оценк
     fs.appendFileSync(path.join(base, 'data', 'data.js'), ERRS + `
       window.health = {status: async () => ({}), onStatus() {}, editAlcohol: async (day, changes) => {
         if (day === '2026-11-08') {
-          if (changes.expected[0][0] !== 'Первая\\nВторая') throw Error('снимок');
+          if (changes.expected[0][0] !== 'Первая\\nВторая' || changes.expected[0][3] !== day || changes.expectedMorning !== null) throw Error('снимок');
           if (!$('.rrow .del').disabled) throw Error('удаление во время сохранения');
-          if (changes.level === 'много' && !('note' in changes)) return {ok:true, expected:[['Первая\\nВторая','много',day]]};
-          if (changes.note === 'Первая\\nНовая' && changes.expected[0][1] === 'много') return {ok:true, expected:[[changes.note,'много',day]]};
+          if (changes.level === 'много' && !('note' in changes)) return {ok:true, expected:[['Первая\\nВторая','много',day,day]]};
+          if (changes.note === 'Первая\\nНовая' && changes.expected[0][1] === 'много') return {ok:true, expected:[[changes.note,'много',day,day]]};
           throw Error('перенос строки');
         }
-        if (day !== '2026-11-09' || changes.note !== 'Ужин' || 'level' in changes) throw Error('неверная запись');
+        if (day !== '2026-11-09' || changes.note !== 'Ужин' || 'level' in changes || changes.expectedMorning?.status !== 'да') throw Error('неверная запись');
         return {ok: true};
       }};
       window.alert = text => {throw Error(text)};

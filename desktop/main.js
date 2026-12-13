@@ -570,16 +570,17 @@ function setupIpc() {
   ipc('health:supplementRemove', v => settings.removeSupplement(need(), v || {}));
   // При переключении профиля прежняя страница может ещё отправить запрос до перезагрузки.
   const forEvening = (page, write) => answer(() => {
-    if (page?.profileEpoch !== profileEpoch || !Array.isArray(page.expected))
+    if (page?.profileEpoch !== profileEpoch || !Array.isArray(page.expected) || page.expectedMorning === undefined)
       return {ok: false, error: 'Профиль изменился. Откройте нужный профиль и повторите попытку.'};
-    return write(need(), page.expected);
+    return write(need(), page.expected, page.expectedMorning);
   });
-  ipc('health:alcohol', (morning, value, page) => forEvening(page, (dir, expected) =>
-    alcohol.answer(dir, String(morning), typeof value === 'boolean' ? value : String(value), expected)));
-  ipc('health:alcoholAdd', (evening, lvl, note, page) => forEvening(page, (dir, expected) =>
-    alcohol.add(dir, String(evening), String(lvl), String(note || '').slice(0, 80), today(), expected)));
+  ipc('health:alcohol', (morning, value, page) => forEvening(page, (dir, expected, expectedMorning) =>
+    alcohol.answer(dir, String(morning), typeof value === 'boolean' ? value : String(value), expected, expectedMorning)));
+  ipc('health:alcoholAdd', (evening, lvl, note, page) => forEvening(page, (dir, expected, expectedMorning) =>
+    alcohol.add(dir, String(evening), String(lvl), String(note || '').slice(0, 80), today(), expected, expectedMorning)));
   ipc('health:alcoholEdit', (evening, changes) => forEvening(changes, dir => alcohol.editEvening(dir, String(evening), changes)));
-  ipc('health:alcoholRemove', (evening, page) => forEvening(page, (dir, expected) => alcohol.removeEvening(dir, String(evening), expected)));
+  ipc('health:alcoholRemove', (evening, page) => forEvening(page, (dir, expected, expectedMorning) =>
+    alcohol.removeEvening(dir, String(evening), expected, expectedMorning)));
   ipc('health:folder', () => shell.openPath(need()));
   ipc('health:changeFolder', async () => {
     if (lockReason()) return {ok: false, error: lockReason()};
