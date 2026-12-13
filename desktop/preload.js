@@ -19,7 +19,7 @@ contextBridge.exposeInMainWorld('health', {
   removeSupplement: vals => ipcRenderer.invoke('health:supplementRemove', vals),
   answerAlcohol: (morning, value) => ipcRenderer.invoke('health:alcohol', morning, value),
   addAlcohol: (evening, level, note) => ipcRenderer.invoke('health:alcoholAdd', evening, level, note),
-  setAlcoholLevel: (evening, level) => ipcRenderer.invoke('health:alcoholLevel', evening, level),
+  editAlcohol: (evening, changes) => ipcRenderer.invoke('health:alcoholEdit', evening, changes),
   removeAlcohol: evening => ipcRenderer.invoke('health:alcoholRemove', evening),
   openDataFolder: () => ipcRenderer.invoke('health:folder'),
   changeDataFolder: () => ipcRenderer.invoke('health:changeFolder'),

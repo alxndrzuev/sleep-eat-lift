@@ -70,11 +70,21 @@
 #alask .add input{font:inherit;font-size:13px;padding:5px 8px;border:1px solid var(--border);border-radius:8px;background:transparent;color:var(--text-primary)}
 #alask .add #alnote{flex:1;min-width:160px}
 #alask .seg3{display:flex;gap:6px}
-#alask .rrow{display:flex;align-items:center;gap:12px;padding:5px 0;font-size:13px}
+#alask .rrow{display:flex;align-items:center;gap:12px;padding:3px 0;font-size:13px}
+#alask .rrow input{flex:1;min-width:0;font:inherit;color:var(--text-secondary);background:transparent;
+  border:1px solid transparent;border-radius:6px;padding:3px 7px;margin-left:-8px;text-overflow:ellipsis}
+#alask .rrow input::placeholder{color:var(--text-muted)}
+#alask .rrow input:hover,#alask .rrow input:focus{border-color:var(--border);color:var(--text-primary)}
+#alask .recent summary{cursor:pointer;width:fit-content;font-size:13px;color:var(--text-secondary);margin:6px 0}
+@media(max-width:640px){
+  #alask .rrow{flex-wrap:wrap;gap:4px 10px;padding:6px 0}
+  #alask .rrow .when{min-width:0;flex:1}
+  #alask .rrow input{order:1;flex-basis:100%}
+}
 #alask .lvtag{color:#fff;border-radius:6px;padding:1px 8px;font-size:12px;min-width:64px;text-align:center;font-weight:600}
 #alask .lvtag.none{border:1px solid var(--critical);color:var(--text-secondary);font-weight:400}
 #alask .del{border:0;background:none;color:var(--text-muted);text-decoration:underline;padding:0}
-/* уровень в списке «Отмечено» — выпадающий список в виде метки; поменял — рядом с «удалить» появляется «сохранить» */
+/* Изменили оценку или комментарий — рядом с «удалить» появляется «сохранить». */
 #alask .lvtag.pick{position:relative;padding:0;border:1px solid transparent}
 #alask .lvtag.pick.none{border-color:var(--critical)}
 #alask .lvtag.pick select{appearance:none;-webkit-appearance:none;border:0;background:transparent;color:inherit;font:inherit;
@@ -309,7 +319,11 @@ function charts(){
 const LV = {'мало':.45, 'умеренно':.75, 'много':1}, LVOLD = {'средний':'умеренно', 'сильный':'много'};
 const lvOf = x => LVOLD[x] || x || '';
 const ALC=(()=>{ const yes={}, q={}, lvl={};
-  (DATA.events||[]).filter(e=>(e.type||'').trim()==='алкоголь'&&e.start).forEach(e=>{ const d=e.start.slice(0,10); yes[d]=e.description||''; if(e.level) lvl[d]=e.level; });
+  (DATA.events||[]).filter(e=>(e.type||'').trim()==='алкоголь'&&e.start).forEach(e=>{
+    const d=e.start.slice(0,10);
+    yes[d]=['подтверждено в приложении','добавлено вручную'].includes(e.description)?'':e.description||'';
+    if(e.level) lvl[d]=e.level;
+  });
   (DATA.alcohol_check||[]).forEach(a=>{ const ev=iso(addD(P(a.date),-1));
     if(a.status==='да'){ if(!(ev in yes)) yes[ev]=''; } else if(a.status==='?') q[ev]=a; });
   Object.keys(yes).forEach(ev=>delete q[ev]);
@@ -342,7 +356,10 @@ function alcohol(){
     ${back.length?`<tr><td>Дней до возврата HRV в норму</td><td><b>${nf(mean(back),1)}</b></td><td class="muted">≥90% нормы</td></tr>`:''}</tbody></table>`
     : '<div class="muted">Цена появится, когда будут подтверждённые вечера с данными Whoop</div>';
   const Q=Object.keys(q).sort().reverse();
-  if(window.health){ alask(Q,q); $('#alpending').innerHTML=''; return; }   // в приложении — ответы, добавление, список
+  if(window.health){
+    if($('#alask').hidden) alask(Q,q);   // при смене периода или размера окна оставляем набранное в полях
+    return;
+  }
   $('#alpending').innerHTML = Q.length
     ? `<b>Под вопросом:</b> ${Q.map(d=>{ const a=q[d]; return `${fmtW(P(d))} ${fmtD(P(d))} <span class="muted">(HRV ${a.hrv_dev_pct}%, пульс +${a.rhr_dev}${a.kind==='болезнь?'?', похоже на болезнь':''})</span>`; }).join(' · ')} — ответь кнопкой в Telegram.
        <br><span class="muted">«Под вопросом» — утро, когда HRV ниже нормы на 25%+ и пульс покоя выше на 5+: так у тебя выглядит алкоголь (или начало болезни).</span>`
@@ -350,7 +367,7 @@ function alcohol(){
 }
 
 // приложение: ночи под вопросом — «Мало / Умеренно / Много / Не было» (оценка по сигналу подсвечена),
-// ручное добавление вечера и список отмеченных вечеров: уровень можно поменять («сохранить»), вечер — «удалить»; пишет приложение (alcohol_check.csv, events.csv)
+// ручное добавление вечера и список отмеченных вечеров с оценкой и комментарием
 function alask(Q,q){
   const box=$('#alask'); box.hidden=false;
   const night=ev=>`${fmtW(P(ev))}, ${fmtD(P(ev))} → ${fmtW(addD(P(ev),1))}`;
@@ -363,13 +380,18 @@ function alask(Q,q){
   const LVS=['мало','умеренно','много'], tagBg=l=>LV[l]?`background:color-mix(in srgb, var(--critical) ${Math.round(LV[l]*100)}%, transparent)`:'';
   const lvPick=d=>{ const l=LVS.includes(lvOf(ALC.lvl[d]))?lvOf(ALC.lvl[d]):'';
     return `<span class="lvtag pick${l?'':' none'}" style="${tagBg(l)}"><select data-was="${l}" aria-label="Сколько алкоголя">${l?'':'<option value="">без оценки</option>'}${LVS.map(x=>`<option${x===l?' selected':''}>${x}</option>`).join('')}</select></span>`; };
-  const recent=Object.keys(ALC.yes).sort().reverse().filter(d=>d>=iso(addD(new Date(),-60))).slice(0,8);
+  const evenings=Object.keys(ALC.yes).sort().reverse(), older=evenings.slice(8);
+  const eveningRow=d=>{
+    const date=P(d), label=fmtW(date)+', '+(d.slice(0,4)===today.slice(0,4)?fmtD(date):fmtDY(date));
+    return `<div class="rrow" data-e="${esc(d)}"><span class="when">${label}</span>${lvPick(d)}
+      <input aria-label="Комментарий за ${label}" placeholder="Добавить комментарий" maxlength="80" value="${esc(ALC.yes[d])}">
+      <button class="save" hidden>сохранить</button><button class="del" data-e="${esc(d)}">удалить</button></div>`;
+  };
   box.innerHTML = ask + `<div class="addrow"><h3>Добавить вечер с алкоголем</h3>
       <div class="add"><input type="date" id="aldate" value="${yest}" max="${today}" min="2000-01-01">
-      <span class="seg3">${lvBtns('')}</span><input id="alnote" placeholder="заметка, необязательно" maxlength="80"><button id="aladd" disabled>Добавить</button><span id="alerr" class="err"></span></div></div>`+
-    (recent.length?`<div class="recent"><h3>Отмечено за 2 месяца</h3>${recent.map(d=>`<div class="rrow" data-e="${d}"><span class="when">${fmtW(P(d))}, ${fmtD(P(d))}</span>
-      ${lvPick(d)}<span class="why">${ALC.yes[d]&&ALC.yes[d]!=='подтверждено в приложении'?esc(ALC.yes[d]):''}</span>
-      <button class="save" hidden>сохранить</button><button class="del" data-e="${d}">удалить</button></div>`).join('')}</div>`:'')+
+      <span class="seg3">${lvBtns('')}</span><input id="alnote" placeholder="Комментарий, необязательно" maxlength="80"><button id="aladd" disabled>Добавить</button><span id="alerr" class="err"></span></div></div>`+
+    (evenings.length?`<div class="recent"><h3>Отмеченные вечера</h3>${evenings.slice(0,8).map(eveningRow).join('')}
+      ${older.length?`<details><summary>Более ранние вечера (${older.length})</summary>${older.map(eveningRow).join('')}</details>`:''}</div>`:'')+
     `<div class="done">Мало — 1–2 порции (бокал вина, кружка пива), умеренно — 3–4, много — 5 и больше. Оценка «по сигналу» — по тому, как отреагировал организм (HRV и пульс утром), а не по выпитому.</div>`;
   const busy=(el,on)=>el.querySelectorAll('button,input,select').forEach(x=>x.disabled=on);
   const done=res=>{ if(res&&res.ok) location.reload(); else alert((res&&res.error)||'Не получилось сохранить'); };
@@ -379,11 +401,43 @@ function alask(Q,q){
   box.querySelectorAll('.addrow .lv').forEach(b=>b.onclick=()=>{ pick=b.dataset.v; box.querySelectorAll('.addrow .lv').forEach(x=>x.classList.toggle('on',x===b)); $('#aladd').disabled=false; });
   $('#aladd').onclick=async()=>{ const res=await window.health.addAlcohol($('#aldate').value, pick, $('#alnote').value);
     if(res&&res.ok) location.reload(); else $('#alerr').textContent=(res&&res.error)||'Не получилось сохранить'; };
-  box.querySelectorAll('.rrow').forEach(r=>{ const sel=r.querySelector('select'), tag=sel.parentNode, sv=r.querySelector('.save');
-    sel.onchange=()=>{ const v=sel.value; tag.className='lvtag pick'+(v?'':' none'); tag.style.cssText=tagBg(v); sv.hidden=v===sel.dataset.was; };
-    sv.onclick=async()=>{ busy(r,true); const res=await window.health.setAlcoholLevel(r.dataset.e, sel.value); if(!(res&&res.ok)) busy(r,false); done(res); }; });
+  box.querySelectorAll('.rrow').forEach(r=>{
+    const d=r.dataset.e, sel=r.querySelector('select'), tag=sel.parentNode, note=r.querySelector('input'), sv=r.querySelector('.save');
+    const changes=()=>{
+      const fields={};
+      if(sel.value!==sel.dataset.was) fields.level=sel.value;
+      if(note.value.trim()!==note.defaultValue) fields.note=note.value.trim();
+      return fields;
+    };
+    const changed=()=>{
+      sv.hidden=!Object.keys(changes()).length;
+      window.selEditing=!!(box.querySelector('.save:not([hidden])') || pick || $('#alnote').value || $('#aldate').value!==yest);
+    };
+    sel.onchange=()=>{ tag.className='lvtag pick'+(sel.value?'':' none'); tag.style.cssText=tagBg(sel.value); changed(); };
+    note.oninput=changed;
+    note.onkeydown=e=>{
+      if(e.isComposing) return;
+      if(e.key==='Enter' && !sv.hidden) sv.click();
+      if(e.key==='Escape'){ note.value=note.defaultValue; changed(); }
+    };
+    sv.onclick=async()=>{
+      const fields=changes();
+      busy(r,true);
+      const res=await window.health.editAlcohol(d,fields).catch(()=>null);
+      busy(r,false);
+      if(!res || !res.ok) return done(res);
+      // Обновляем только этот вечер и календарь, сохраняя черновики в соседних строках.
+      if(fields.note!==undefined) ALC.yes[d]=note.defaultValue=note.value=fields.note;
+      if(fields.level){
+        ALC.lvl[d]=sel.dataset.was=fields.level;
+        sel.querySelector('option[value=""]')?.remove();
+        alcal(ALC.yes,q);
+      }
+      changed();
+    };
+  });
   box.querySelectorAll('.del').forEach(b=>b.onclick=async()=>{
-    if(!confirm(`Убрать алкоголь вечером ${fmtD(P(b.dataset.e))}?`)) return; done(await window.health.removeAlcohol(b.dataset.e)); });
+    if(!confirm(`Убрать алкоголь вечером ${fmtDY(P(b.dataset.e))}?`)) return; done(await window.health.removeAlcohol(b.dataset.e)); });
 }
 
 function alcal(yes,q){

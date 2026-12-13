@@ -569,7 +569,7 @@ function setupIpc() {
   ipc('health:supplementRemove', v => settings.removeSupplement(need(), v || {}));
   ipc('health:alcohol', (morning, value) => alcohol.answer(need(), String(morning), typeof value === 'boolean' ? value : String(value)));
   ipc('health:alcoholAdd', (evening, lvl, note) => alcohol.add(need(), String(evening), String(lvl), String(note || '').slice(0, 80), today()));
-  ipc('health:alcoholLevel', (evening, lvl) => alcohol.setLevel(need(), String(evening), String(lvl)));
+  ipc('health:alcoholEdit', (evening, changes) => answer(() => alcohol.editEvening(need(), String(evening), changes || {})));
   ipc('health:alcoholRemove', evening => alcohol.removeEvening(need(), String(evening)));
   ipc('health:folder', () => shell.openPath(need()));
   ipc('health:changeFolder', async () => {

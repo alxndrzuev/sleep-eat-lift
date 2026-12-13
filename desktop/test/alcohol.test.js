@@ -77,15 +77,50 @@ test('remove evening: event gone; morning with signal back to «?», morning fro
 test('set level: changes level of the marked evening, keeps note; old «да» without event gets one; unmarked rejected', () => {
   const dir = tmp();
   alcohol.add(dir, '2026-11-15', 'мало', 'день рождения', '2026-11-21');
-  assert.deepStrictEqual(alcohol.setLevel(dir, '2026-11-15', 'много'), {ok: true});
+  assert.deepStrictEqual(alcohol.editEvening(dir, '2026-11-15', {level: 'много'}), {ok: true});
   assert.deepStrictEqual(store.read(dir, 'events.csv').map(e => [e.start, e.level, e.description]), [['2026-11-15', 'много', 'день рождения']]);
   store.upsert(dir, 'alcohol_check.csv', {'2026-11-11': {status: 'да', kind: 'алкоголь?'}});   // старая отметка без события
-  assert.deepStrictEqual(alcohol.setLevel(dir, '2026-11-10', 'умеренно'), {ok: true});
+  assert.deepStrictEqual(alcohol.editEvening(dir, '2026-11-10', {level: 'умеренно'}), {ok: true});
   assert.deepStrictEqual(store.read(dir, 'events.csv').map(e => [e.start, e.level]), [['2026-11-10', 'умеренно'], ['2026-11-15', 'много']]);
-  assert.deepStrictEqual(alcohol.setLevel(dir, '2026-11-01', 'мало'), {ok: false, error: 'Этот вечер не отмечен'});
-  assert.deepStrictEqual(alcohol.setLevel(dir, '2026-11-15', 'бочка'), {ok: false, error: 'Выберите: мало, умеренно или много'});
-  assert.deepStrictEqual(alcohol.setLevel(dir, '../x', 'мало'), {ok: false, error: 'Неверная дата'});
+  assert.deepStrictEqual(alcohol.editEvening(dir, '2026-11-01', {level: 'мало'}), {ok: false, error: 'Этот вечер не отмечен'});
+  assert.deepStrictEqual(alcohol.editEvening(dir, '2026-11-15', {level: 'бочка'}), {ok: false, error: 'Выберите: мало, умеренно или много'});
+  assert.deepStrictEqual(alcohol.editEvening(dir, '../x', {level: 'мало'}), {ok: false, error: 'Неверная дата'});
   assert.strictEqual(store.read(dir, 'alcohol_check.csv').length, 2);                    // разметку утр не трогает
+});
+
+test('комментарий к вечеру можно добавить, изменить вместе с оценкой и стереть, сохранив отметку', () => {
+  const dir = tmp(), day = '2026-11-15';
+  const trip = {start: day, end: day, type: 'поездка', description: 'Тур', level: ''};
+  store.write(dir, 'events.csv', [trip]);
+  alcohol.answer(dir, '2026-11-16', 'мало');
+  const mornings = store.read(dir, 'alcohol_check.csv');
+  const edit = (changes, level, description) => {
+    assert.deepStrictEqual(alcohol.editEvening(dir, day, changes), {ok: true});
+    assert.deepStrictEqual(store.read(dir, 'events.csv'), [trip, {start: day, end: day, type: 'алкоголь', level, description}]);
+    assert.deepStrictEqual(store.read(dir, 'alcohol_check.csv'), mornings);
+  };
+  edit({note: '  Кафе «Маяк», "вечер"  '}, 'мало', 'Кафе «Маяк», "вечер"');
+  edit({level: 'умеренно', note: 'Концерт'}, 'умеренно', 'Концерт');
+  edit({note: '   '}, 'умеренно', '');
+});
+
+test('комментарий без оценки — только к отмеченному вечеру, в том числе к старому «да» без события', () => {
+  const dir = tmp(), day = '2026-11-15';
+  assert.strictEqual(alcohol.editEvening(dir, day, {note: 'Тест'}).ok, false);  // «?» — ещё не отмечен
+  assert.deepStrictEqual(store.read(dir, 'events.csv'), []);
+  store.upsert(dir, 'alcohol_check.csv', {'2026-11-16': {status: 'да'}});
+  assert.deepStrictEqual(alcohol.editEvening(dir, day, {note: 'Тест'}), {ok: true});
+  assert.strictEqual(alcohol.editEvening(dir, day, {note: 'я'.repeat(81), level: 'мало'}).ok, false);
+  assert.strictEqual(alcohol.editEvening(dir, day, {note: 'Новый', level: 'ошибка'}).ok, false);
+  assert.deepStrictEqual(store.read(dir, 'events.csv'), [{start: day, end: day, type: 'алкоголь', description: 'Тест', level: ''}]);
+});
+
+test('две записи за вечер — правится видимый комментарий, прежняя оценка сохраняется', () => {
+  const dir = tmp(), day = '2026-11-15';
+  const event = {start: day, end: day, type: 'алкоголь', level: 'средний'};
+  store.write(dir, 'events.csv', [{...event, description: 'Первая'}, {...event, description: 'Вторая'}]);
+  assert.deepStrictEqual(alcohol.editEvening(dir, day, {note: 'Правка'}), {ok: true});
+  assert.deepStrictEqual(store.read(dir, 'events.csv'), [{...event, description: 'Первая'}, {...event, description: 'Правка'}]);
 });
 
 test('add by hand after «Не было» — the morning becomes «да»', () => {

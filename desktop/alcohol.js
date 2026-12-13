@@ -114,16 +114,27 @@ function add(dir, evening, lvl, note, today) {
   return {ok: true};
 }
 
-/** Поменять уровень у отмеченного вечера (список «Отмечено» на «Восстановлении»). Вечер без события, но с «да»
- *  по утру после (старые отметки) — событие добавляется; не отмеченный вечер — ошибка. */
-function setLevel(dir, evening, lvl) {
+/** Изменить только переданные поля отмеченного вечера. Пустой комментарий стирает текст.
+ *  У старых отметок бывает только «да» по утру после, без события и оценки. */
+function editEvening(dir, evening, {level: lvl, note}) {
   if (!validDay(evening)) return {ok: false, error: 'Неверная дата'};
-  if (!LEVELS.includes(lvl)) return {ok: false, error: 'Выберите: мало, умеренно или много'};
+  if (lvl === undefined && note === undefined) return {ok: false, error: 'Нет изменений'};
+  if (lvl !== undefined && !LEVELS.includes(lvl)) return {ok: false, error: 'Выберите: мало, умеренно или много'};
+  if (note !== undefined) {
+    if (typeof note !== 'string' || note.length > 80) return {ok: false, error: 'Комментарий должен быть не длиннее 80 символов'};
+    note = note.trim();
+  }
   const ev = store.read(dir, 'events.csv'), hits = ev.filter(isAlcOn(evening));
-  if (hits.length) { hits.forEach(e => { e.level = lvl; }); store.write(dir, 'events.csv', ev); return {ok: true}; }
-  const m = store.read(dir, 'alcohol_check.csv').find(r => r.date === addDays(evening, 1));
-  if (!m || m.status !== 'да') return {ok: false, error: 'Этот вечер не отмечен'};
-  upsertEvening(dir, evening, lvl, '');
+  if (hits.length) {
+    if (lvl !== undefined) hits.forEach(e => { e.level = lvl; });
+    if (note !== undefined) hits.at(-1).description = note;   // в списке видно описание последней записи за вечер
+    store.write(dir, 'events.csv', ev);
+  } else {
+    const morning = addDays(evening, 1);
+    const m = store.read(dir, 'alcohol_check.csv').find(r => r.date === morning);
+    if (!m || m.status !== 'да') return {ok: false, error: 'Этот вечер не отмечен'};
+    upsertEvening(dir, evening, lvl, note);
+  }
   return {ok: true};
 }
 
@@ -141,4 +152,4 @@ function removeEvening(dir, evening) {
   return {ok: true};
 }
 
-module.exports = {mark, answer, add, setLevel, removeEvening, fromDate, baseline, level, LEVELS};
+module.exports = {mark, answer, add, editEvening, removeEvening, fromDate, baseline, level, LEVELS};

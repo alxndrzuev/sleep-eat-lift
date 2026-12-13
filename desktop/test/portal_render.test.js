@@ -328,10 +328,46 @@ test('owner data folder: workout goal, plan, all menu items', {skip}, t => {
   if (store.read(dir, 'plans.csv').length) has(dom, '<h2>План');
 });
 
-// «Фото»: сравнение по зонам на тестовом индексе (числа выдуманы; вырезок-файлов нет — проверяется разметка)
+// Ошибки скриптов страницы — в атрибут <html>, видно в DOM.
 const ERRS = `;(() => { const el = document.documentElement, put = m => el.setAttribute('data-errors', (el.getAttribute('data-errors') || '') + m + ' | ');
   window.addEventListener('error', e => put(e.message)); window.addEventListener('unhandledrejection', e => put(String(e.reason)));
   const ce = console.error; console.error = (...a) => { put(a.join(' ')); ce.apply(console, a); }; })();\n`;
+
+test('«Восстановление»: комментарий без оценки, сохранение по Enter и черновик в другой строке', {skip}, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'health-render-data-'));
+  store.init(dir);
+  store.write(dir, 'whoop_daily.csv', days(20, {recovery: '60', hrv: '70', rhr: '55'}));
+  store.write(dir, 'events.csv', days(8).map(({date}, i) => ({start: date, end: date, type: 'алкоголь',
+    level: 'мало', description: i ? 'добавлено вручную' : 'Тест ">' + TAG})));
+  store.write(dir, 'alcohol_check.csv', [{date: '2026-11-10', status: 'да'}]);
+  const base = site(dir);
+  try {
+    fs.appendFileSync(path.join(base, 'data', 'data.js'), ERRS + `
+      window.health = {status: async () => ({}), onStatus() {}, editAlcohol: async (day, changes) => {
+        if (day !== '2026-11-09' || changes.note !== 'Ужин' || 'level' in changes) throw Error('неверная запись');
+        return {ok: true};
+      }};
+      window.addEventListener('load', async () => {
+        const draft = $('.recent details input'), input = $('.rrow input'), save = $('.rrow .save');
+        if (!save.hidden || input.value || draft.value !== ${JSON.stringify('Тест ">' + TAG)}) throw Error('исходное состояние');
+        draft.value = 'Черновик'; draft.dispatchEvent(new Event('input'));
+        input.value = ' Ужин '; input.dispatchEvent(new Event('input'));
+        $('#range button').click();
+        if (save.hidden || !input.isConnected) throw Error('потеря ввода');
+        input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        $('#alhm [data-d="2026-11-09"]').dispatchEvent(new MouseEvent('mouseenter'));
+        if (save.hidden && input.defaultValue === 'Ужин' && draft.value === 'Черновик' && window.selEditing &&
+            $('.alcal .tip').textContent.includes('Ужин'))
+          document.documentElement.dataset.saved = 'yes';
+      });`);
+    const dom = render(base, 'recovery.html');
+    hasNot(dom, 'data-errors');
+    hasNot(dom, 'id="injected"');
+    hasNot(dom, 'добавлено вручную');
+    has(dom, 'data-saved="yes"');
+  } finally { fs.rmSync(base, {recursive: true, force: true}); fs.rmSync(dir, {recursive: true, force: true}); }
+});
 
 /** Страница «Фото» на индексе index; clicks — селекторы, по которым щёлкнуть после загрузки (по порядку). */
 function photosPage(index, clicks = []) {
