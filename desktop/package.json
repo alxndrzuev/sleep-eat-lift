@@ -18,7 +18,7 @@
     "dist:win": "node scripts/prepare.js win && electron-builder --win -c.directories.output=\"$HOME/Library/Caches/sleep-eat-lift-build\" && node scripts/collect.js win"
   },
   "devDependencies": {
-    "electron": "^45.4.1",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0"
   },
   "build": {
